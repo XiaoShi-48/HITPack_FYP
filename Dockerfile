@@ -29,6 +29,8 @@ RUN composer install --no-dev --optimize-autoloader --no-interaction --no-progre
     && mkdir -p storage/framework/{cache,sessions,views} storage/logs bootstrap/cache \
     && chown -R www-data:www-data storage bootstrap/cache
 
+COPY docker/php-error-log.ini /usr/local/etc/php/conf.d/zz-error-log.ini
+
 RUN rm -f /etc/nginx/sites-enabled/default
 COPY docker/nginx.conf.template /etc/nginx/templates/default.conf.template
 COPY docker/supervisord.conf /etc/supervisor/conf.d/supervisord.conf
