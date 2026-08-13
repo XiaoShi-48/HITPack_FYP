@@ -1,0 +1,23 @@
+@import "./navigation.css";
+@import "./footer.css";
+@import "./login.css";
+@import "./chat.css";
+
+:root {
+    --green-dark:   #1a3d2b;
+    --green-mid:    #2e6b47;
+    --green-light:  #a8c5a0;
+    --green-pale:   #e8f0e4;
+    --off-white:    #fafaf8;
+    --charcoal:     #1c1c18;
+}
+
+* {
+    box-sizing: border-box;
+}
+
+body {
+    font-family: 'Jost', sans-serif;
+    background-color: var(--off-white);
+    color: var(--charcoal);
+}

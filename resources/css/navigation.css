@@ -1,0 +1,102 @@
+h1, h2, h3, h4, h5 {
+    font-family: 'DM Serif Display', serif;
+}
+
+/* ─── NAVBAR ─── */
+.navbar-hitpack {
+    background-color: var(--off-white);
+    border-bottom: 1px solid #ddd9d0;
+    padding: 0.85rem 0;
+    position: sticky;
+    top: 0;
+    z-index: 1000;
+}
+
+.navbar-hitpack .navbar-brand {
+    font-family: 'DM Serif Display', serif;
+    font-size: 1.5rem;
+    color: var(--green-dark);
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    text-decoration: none;
+
+}
+@keyframes leafBreath {
+    0%, 100% {
+        transform: scale(1) rotate(-10deg);
+    }
+    50% {
+        transform: scale(1.08) rotate(-6deg);
+    }
+}
+
+.navbar-hitpack .navbar-brand svg {
+    display: block;
+    line-height: 0;
+    transition: transform 0.4s ease, filter 0.4s ease;
+    animation: leafBreath 3.5s ease-in-out infinite;
+    transform-origin: center;
+}
+
+.navbar-hitpack .navbar-brand:hover svg {
+    transform: rotate(-8deg) scale(1.08);
+    filter: drop-shadow(0 2px 4px rgba(0,0,0,0.15));
+    animation-play-state: paused;
+}
+
+.navbar-hitpack .nav-link {
+    font-family: 'Jost', sans-serif;
+    font-weight: 500;
+    font-size: 0.875rem;
+    color: var(--charcoal) !important;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    padding: 0.4rem 0.75rem !important;
+    transition: color 0.2s;
+}
+
+.navbar-hitpack .nav-link:hover {
+    color: var(--green-mid) !important;
+}
+
+.btn-nav-outline {
+    font-family: 'Jost', sans-serif;
+    font-size: 0.8rem;
+    font-weight: 600;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--charcoal);
+    border: 1.5px solid #c5c0b5;
+    border-radius: 2px;
+    padding: 0.35rem 1.1rem;
+    background: transparent;
+    transition: all 0.2s;
+    text-decoration: none;
+}
+
+.btn-nav-outline:hover {
+    border-color: var(--green-mid);
+    color: var(--green-mid);
+}
+
+.btn-nav-solid {
+    font-family: 'Jost', sans-serif;
+    font-size: 0.8rem;
+    font-weight: 600;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--off-white);
+    background: var(--green-dark);
+    border: 1.5px solid var(--green-dark);
+    border-radius: 2px;
+    padding: 0.35rem 1.2rem;
+    transition: all 0.2s;
+    text-decoration: none;
+}
+
+.btn-nav-solid:hover {
+    background: var(--green-mid);
+    border-color: var(--green-mid);
+    color: #fff;
+}

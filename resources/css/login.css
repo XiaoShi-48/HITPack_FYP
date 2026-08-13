@@ -1,0 +1,108 @@
+/* =====================================================
+   LOGIN / REGISTER PAGE STYLES
+   ALL rules are scoped to .login-page so they never
+   bleed into the navbar, homepage, or footer.
+   ===================================================== */
+
+/* ── PAGE & BACKGROUND ── */
+.login-page {
+    min-height: 100vh;
+    overflow: hidden;
+    position: relative;
+}
+
+.login-page::before {
+    content: "";
+    position: fixed;
+    inset: 0;
+    background: linear-gradient(135deg, #1a3a1a 0%, #0d1f0d 50%, #2d5a2d 100%);
+    z-index: -10;
+}
+
+/* ── WRAPPER & CONTAINER ── */
+.login-page .login-wrapper {
+    min-height: 100vh;
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    padding: 20px;
+    position: relative;
+    z-index: 5;
+}
+
+.login-page .login-container {
+    width: 100%;
+    max-width: 420px;
+    background: rgba(255, 255, 255, 0.95);
+    backdrop-filter: blur(10px);
+    border-radius: 15px;
+    padding: 45px;
+    box-shadow: 0 20px 60px rgba(0, 0, 0, 0.3);
+    border: 2px solid #4CAF50;
+    position: relative;
+    z-index: 10;
+}
+
+/* ── FORM INPUTS ── */
+.login-page .form-control {
+    background-color: #F1F8F6;
+    border: 2px solid #E8F5E9;
+    transition: all 0.3s ease;
+}
+
+.login-page .form-control:focus {
+    border-color: #4CAF50;
+    box-shadow: 0 0 0 0.25rem rgba(76, 175, 80, 0.25);
+    background: #fff;
+}
+
+/* ── BUTTON ── */
+.login-page .btn-success {
+    background-color: #2e6b47;
+    border-color: #2e6b47;
+}
+
+.login-page .btn-success:hover {
+    background-color: #1a3a1a;
+    border-color: #1a3a1a;
+}
+
+/* ── LABELS ── */
+.login-page label {
+    color: #1a3a1a;
+    font-weight: 600;
+}
+
+/* ── LINKS ── */
+.login-page a {
+    color: #FF9800;
+    text-decoration: none;
+}
+
+.login-page a:hover {
+    color: #fb8c00;
+}
+
+/* ── FLOATING LEAVES ── */
+.login-page .leaf {
+    position: fixed;
+    pointer-events: none;
+    opacity: 0.1;
+    font-size: 6rem;
+    animation: leafFloat 5s ease-in-out infinite;
+    user-select: none;
+    z-index: 1;
+}
+
+@keyframes leafFloat {
+    0%, 100% { transform: translateY(0); }
+    50%       { transform: translateY(-20px); }
+}
+
+/* ── RESPONSIVE ── */
+@media (max-width: 480px) {
+    .login-page .login-container {
+        margin: 15px;
+        padding: 30px;
+    }
+}

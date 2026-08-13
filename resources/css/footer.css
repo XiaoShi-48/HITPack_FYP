@@ -1,0 +1,63 @@
+.site-footer {
+    background-color: #292923;
+    color: #c8c5bc;
+    padding: 3.5rem 0 2rem;
+    margin-top: 0;
+}
+
+.footer-brand {
+    font-family: 'DM Serif Display', serif;
+    font-size: 1.3rem;
+    color: var(--off-white);
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+}
+
+.footer-tagline {
+    font-size: 0.82rem;
+    color: #74746f;
+    line-height: 1.6;
+    max-width: 240px;
+}
+
+.footer-heading {
+    font-family: 'Jost', sans-serif;
+    font-size: 0.68rem;
+    font-weight: 600;
+    letter-spacing: 0.12em;
+    text-transform: uppercase;
+    color: var(--off-white);
+    margin-bottom: 1rem;
+}
+
+.footer-link {
+    display: block;
+    font-size: 0.85rem;
+    color: #74746f;
+    text-decoration: none;
+    margin-bottom: 0.5rem;
+    transition: color 0.2s;
+}
+
+.footer-link:hover { color: var(--green-light); }
+
+.social-icon {
+    color: #5e5e56;
+    margin-right: 0.75rem;
+    font-size: 1rem;
+    text-decoration: none;
+    transition: color 0.2s;
+}
+
+.social-icon:hover { color: var(--green-light); }
+
+.footer-divider {
+    border-color: #2e2e2a;
+    margin: 2rem 0 1.25rem;
+}
+
+.footer-bottom {
+    font-size: 0.75rem;
+    color: #74746f;
+}
