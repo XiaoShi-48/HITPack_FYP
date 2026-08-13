@@ -1,6 +1,6 @@
 services:
   - type: web
-    name: hitechshop
+    name: hitpack
     runtime: docker
     plan: free
     dockerfilePath: ./Dockerfile
