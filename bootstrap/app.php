@@ -12,7 +12,12 @@ return Application::configure(basePath: dirname(__DIR__))
         health: '/up',
     )
     ->withMiddleware(function (Middleware $middleware): void {
-        
+
+        // Render/Cloudflare terminate TLS in front of the app and forward plain HTTP
+        // internally; without this, url()/asset() generate http:// links behind an
+        // https:// page, which browsers block as mixed content.
+        $middleware->trustProxies(at: '*');
+
         $middleware->alias([
             'admin' => \App\Http\Middleware\AdminMiddleware::class,
         ]);
