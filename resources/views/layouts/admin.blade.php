@@ -93,7 +93,7 @@
         });
     </script>
 
-    {{-- PAGE-SPECIFIC SCRIPTS --}}
+    <!-- PAGE-SPECIFIC SCRIPTS -->
     @stack('page-scripts')
 
 </body>

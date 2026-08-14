@@ -44,11 +44,7 @@
 <script>
 window.HITPACK_AUTHENTICATED = @json(auth()->check());
 
-// Localized labels for chips that trigger a real page navigation instead of a chat message — kept
-// in sync with ChatChips.php (single source of truth) so a click is recognized regardless of which
-// language the conversation is in. Found this session that "Lihat troli" (the Malay "View cart"
-// label) fell through to the AI chat path instead of navigating, because this check only ever
-// matched the English literal.
+// These labels must match the button text from ChatChips.php, in every supported language.
 const VIEW_CART_LABELS = @json(\App\Services\Chat\ChatChips::variants('view_cart'));
 const CHECKOUT_LABELS  = @json(\App\Services\Chat\ChatChips::variants('checkout'));
 
@@ -67,12 +63,8 @@ let isOpen      = false;
 let isLoading   = false;
 let historyLoaded = false;
 
-// Each "View" / product link is a full page navigation (this isn't an SPA),
-// so the widget script reloads from scratch on every page. Without this,
-// the open/closed state resets to closed every time even though the
-// conversation itself is preserved server-side — it looks like the chat
-// "turned off" mid-flow. Persisting the open flag lets it pick back up
-// automatically instead of forcing the user to reopen it themselves.
+// Opens the chat window, remembers it's open for the next page load,
+// and loads the conversation history if it hasn't been loaded yet.
 async function openChat() {
     isOpen = true;
     chatWindow.classList.add('open');
@@ -84,12 +76,16 @@ async function openChat() {
     }
 }
 
+// Hides the chat window and remembers it's closed
+// so it stays closed on the next page load.
 function closeChatWidget() {
     isOpen = false;
     chatWindow.classList.remove('open');
     localStorage.setItem(OPEN_KEY, '0');
 }
 
+// Returns this browser's chat session ID
+// generating and saving a new one if none exists yet.
 function getSessionId() {
     let id = localStorage.getItem(SESSION_KEY);
     if (!id) {
@@ -99,14 +95,13 @@ function getSessionId() {
     return id;
 }
 
+// Returns the current time formatted for display, e.g. "10:34 PM".
 function timeNow() {
     return new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 }
 
-function setTime(el, prefix = '') {
-    el.textContent = prefix + timeNow();
-}
-
+// Displays the initial greeting message and quick-reply buttons when the chat opens with no
+// prior conversation history.
 function renderWelcome() {
     const el = document.createElement('div');
     el.className = 'msg agent';
@@ -128,7 +123,7 @@ function renderWelcome() {
     chatMessages.appendChild(el);
 }
 
-// toggle open/close
+// Opens the chat if it's closed, closes it if it's open.
 chatToggle.addEventListener('click', () => {
     if (isOpen) {
         closeChatWidget();
@@ -137,20 +132,19 @@ chatToggle.addEventListener('click', () => {
     }
 });
 
+// Formats a carton count as text, e.g. "1 carton" or "3 cartons".
 function pluralCartons(n) {
     return n + ' carton' + (n > 1 ? 's' : '');
 }
 
-// If the user hit "log in first" while trying to add something specific
-// (the per-card Add to Cart button always names an explicit code), resume
-// it as a confirmation once they're back and logged in — never add
-// silently, since that would mutate their cart without them asking again
-// in this session.
+// If the user was trying to add something to their cart before logging in, the chat will have saved that action in localStorage. 
 async function checkPendingCartAction() {
-    if (!window.HITPACK_AUTHENTICATED) return;
-
+    // Only run this check if the user is logged in, otherwise it will keep asking them to log in.
+    if (!window.HITPACK_AUTHENTICATED) return;    
+    // Retrieve it
     const raw = localStorage.getItem('hitpack_pending_cart_action');
     if (!raw) return;
+    // Then remove it so it doesn't keep asking on every page load.
     localStorage.removeItem('hitpack_pending_cart_action');
 
     let items;
@@ -161,6 +155,7 @@ async function checkPendingCartAction() {
     }
     if (!Array.isArray(items) || items.length === 0) return;
 
+    // Make sure the chat is open and the history is loaded before showing the message.
     if (!isOpen) {
         await openChat();
     } else if (!historyLoaded) {
@@ -168,9 +163,12 @@ async function checkPendingCartAction() {
         historyLoaded = true;
     }
 
+    // Build a summary of the items
+    // e.g. "2 cartons of ABC123 and 1 carton of XYZ789"
     const summary = items.map(i => `${pluralCartons(i.cartons)} of ${i.code}`).join(', ');
     const confirmLabel = 'Yes, add ' + items.map(i => `${pluralCartons(i.cartons)} of ${i.code}`).join(' and ') + ' to cart';
 
+    // Show a message asking the user if they want to add the items to their cart
     appendAgentMsg(
         `Welcome back! Before logging in you were trying to add ${summary} to your cart — add it now?`,
         [],
@@ -179,7 +177,7 @@ async function checkPendingCartAction() {
     );
 }
 
-// Restore open state after a full page navigation.
+// Runs once when the page loads, to reopen the chat window if it was open before this page navigation.
 (async () => {
     if (localStorage.getItem(OPEN_KEY) === '1') {
         await openChat();
@@ -187,14 +185,18 @@ async function checkPendingCartAction() {
     await checkPendingCartAction();
 })();
 
+// Closes the chat window when the X button is clicked.
 chatClose.addEventListener('click', () => {
     closeChatWidget();
 });
 
+// Clears the current conversation, both on screen and on the server.
 chatClear.addEventListener('click', async () => {
+    // 1. Ask the user to confirm, since this can't be undone.
     if (!confirm('Clear this conversation? This cannot be undone.')) return;
 
     try {
+        // 2. Tell the server to delete this session's saved messages.
         await fetch('/chat/clear', {
             method: 'POST',
             headers: {
@@ -204,10 +206,11 @@ chatClear.addEventListener('click', async () => {
             body: JSON.stringify({ session_id: getSessionId() }),
         });
     } catch (err) {
-        // Best-effort — even if the request fails, still reset the visible window so the widget
-        // doesn't look stuck; the next real message will re-sync with whatever the server has.
+        // Even if this request fails, still clear the window so it doesn't look frozen —
+        // the next message sent will re-sync with the server anyway.
     }
 
+    // 3. Reset the visible chat window back to the welcome message.
     chatMessages.innerHTML = '';
     renderWelcome();
 });
@@ -219,20 +222,20 @@ chatMessages.addEventListener('click', e => {
     const msg = e.target.dataset.msg;
 
     if (msg === 'Log in') {
+        // Save the pending cart item so checkPendingCartAction() can resume it after login.
         if (window.__pendingCartAction) {
             localStorage.setItem('hitpack_pending_cart_action', JSON.stringify(window.__pendingCartAction));
         }
+
+        // check if user is logged in, if not, open the login modal
+        // guest only
         if (typeof openLoginModal === 'function') {
             openLoginModal();
         }
         return;
     }
 
-    // These describe real pages, not chat questions — sending them as chat
-    // text either does nothing useful (a semantic search on the literal
-    // phrase "View cart") or actively does the wrong thing ("Checkout"
-    // matches PurchaseResponder's purchase-intent regex and silently adds
-    // another item to the cart instead of navigating anywhere).
+    // These buttons link to real pages
     if (VIEW_CART_LABELS.includes(msg)) {
         window.location.href = '/cart';
         return;
@@ -261,6 +264,7 @@ chatInput.addEventListener('keydown', e => {
 
 chatSend.addEventListener('click', () => sendMessage(chatInput.value.trim()));
 
+// Adds the customer's own message bubble to the chat window.
 function appendUserMsg(text) {
     const el = document.createElement('div');
     el.className = 'msg user';
@@ -274,6 +278,7 @@ function appendUserMsg(text) {
     scrollBottom();
 }
 
+// Shows an animated "typing…" bubble while waiting for the AI's reply.
 function appendTyping() {
     const el = document.createElement('div');
     el.className = 'msg agent';
@@ -289,10 +294,13 @@ function appendTyping() {
     scrollBottom();
 }
 
+// Removes the "typing…" bubble once the AI's reply has arrived.
 function removeTyping() {
     document.getElementById('typingMsg')?.remove();
 }
 
+// Adds the AI's message bubble to the chat window
+// including any product cards and quick-reply buttons.
 function appendAgentMsg(text, products = [], suggestions = [], cartAction = null) {
     const el = document.createElement('div');
     el.className = 'msg agent';
@@ -334,11 +342,15 @@ function appendAgentMsg(text, products = [], suggestions = [], cartAction = null
             </div>`).join('') + `</div>`;
     }
 
+    // If the AI's message included a cart action that requires login, 
+    // save it in a global variable 
+    // so it can be processed after the user logs in.
     if (cartAction && cartAction.type === 'login_required') {
         window.__pendingCartAction = cartAction.pending_items ?? null;
     }
 
-    // 3. Build quick replies (These stay OUTSIDE the bubble so they look like floating options)
+    // 3. Build quick replies
+    // These are the buttons that appear below the AI's message
     let suggestionsHtml = '';
     if (suggestions && suggestions.length > 0) {
         suggestionsHtml = `<div class="quick-replies">` +
@@ -363,28 +375,35 @@ function appendAgentMsg(text, products = [], suggestions = [], cartAction = null
     scrollBottom();
 }
 
+// Scrolls the chat window down to the latest message.
 function scrollBottom() {
     chatMessages.scrollTop = chatMessages.scrollHeight;
 }
 
+// Escapes HTML special characters 
+// avoid user-typed text break the page layout or run as code.
 function escHtml(str) {
     return String(str).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
 }
 
+// Loads and displays this session's past messages when the chat window is first opened.
 async function loadHistory() {
     const sessionId = getSessionId();
 
     try {
+        //get the chat history from the server for this session ID
         const res = await fetch(`/chat/history?session_id=${sessionId}`);
         const data = await res.json();
 
         chatMessages.innerHTML = '';
 
+        //if no history, show the welcome message
         if (!data.messages || data.messages.length === 0) {
             renderWelcome();
             return;
         }
 
+        //else, display the history messages in order
         data.messages.forEach(m => {
             if (m.role === 'user') {
                 appendUserMsg(m.content);
@@ -397,16 +416,19 @@ async function loadHistory() {
     }
 }
 
+// Sends the customer's message to the backend and displays the AI's reply.
 async function sendMessage(text) {
     if (!text || isLoading) return;
     chatInput.value = '';
     isLoading = true;
     chatSend.disabled = true;
 
+    // 1. Show the customer's own message immediately, plus a "typing…" indicator.
     appendUserMsg(text);
     appendTyping();
 
     try {
+        // 2. POST the message to the backend chat endpoint.
         const res = await fetch('/chat', {
             method: 'POST',
             headers: {
@@ -417,16 +439,15 @@ async function sendMessage(text) {
         });
 
         const data = await res.json();
-        removeTyping();
+        removeTyping(); // 3. Remove "typing…" once a response comes back.
 
-        // The server can swap in a brand-new session_id (e.g. logged out and the browser's stored one
-        // turned out to still be linked to a real account from before) — persist whatever it returns so
-        // the next message consistently targets the same, correct conversation instead of bouncing
-        // between the rejected old ID and a fresh one every single turn.
+        // 4. Save the session ID if the server changed it, so every future message uses the same, correct conversation.
+        // the server may return a different session_id than the one we sent after logout 
         if (data.session_id && data.session_id !== getSessionId()) {
             localStorage.setItem(SESSION_KEY, data.session_id);
         }
 
+        // 5. Display the AI's reply or an error message.
         if (data.reply) {
             appendAgentMsg(data.reply, data.products ?? [], data.suggestions ?? [], data.cart_action ?? null);
         } else {
@@ -437,6 +458,7 @@ async function sendMessage(text) {
         appendAgentMsg('Connection error. Please try again.');
     }
 
+    // 6. Re-enable the input box for the next message.
     isLoading = false;
     chatSend.disabled = false;
     chatInput.focus();
