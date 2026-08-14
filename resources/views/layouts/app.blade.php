@@ -37,8 +37,8 @@
             <div class="collapse navbar-collapse" id="mainNav">
                 <ul class="navbar-nav ms-auto align-items-center gap-1">
                 <li class="nav-item"><a class="nav-link" href="{{ route('product.index') }}">Products</a></li>
-                
-                {{-- Cart only show for authenticated user--}}
+
+                <!--Cart only show for authenticated user-->
                 @auth   
                     <li class="nav-item"><a class="nav-link" href="{{ route('cart.index') }}">Cart</a></li>
                 @endauth
@@ -46,7 +46,7 @@
                 <li class="nav-item"><a class="nav-link" href="#">About</a></li>
                 <li class="nav-item"><a class="nav-link" href="#">Sustainability</a></li>
                 
-                {{-- CONDITION 1: VISITOR IS A GUEST --}}
+                <!--CONDITION 1: VISITOR IS A GUEST-->
                 @guest
                     <li class="nav-item ms-2">
                         <a href="/register" class="btn-nav-outline">Register</a>
@@ -55,8 +55,8 @@
                         <a href="/login" class="btn-nav-solid">Login</a>
                     </li>
                 @endguest
-
-                {{-- CONDITION 2: VISITOR IS LOGGED IN --}}
+                
+                <!--CONDITION 2: VISITOR IS LOGGED IN-->
                 @auth
                     <li class="nav-item dropdown ms-2">
                         <a class="nav-link dropdown-toggle d-flex align-items-center gap-2" href="#" id="userDropdown" role="button" data-bs-toggle="dropdown" aria-expanded="false" style="color: var(--green-dark); font-weight: 500; cursor: pointer;">
@@ -74,14 +74,14 @@
                                 <li><hr class="dropdown-divider"></li>
                             @endif
 
-                            {{-- Profile Link (Now mapped safely to web.php) --}}
+                            <!--Profile Link-->
                             <li>
                                 <a class="dropdown-item py-2" href="{{ route('profile.edit') }}">
                                     <i class="bi bi-person me-2"></i> My Profile
                                 </a>
                             </li>
 
-                            {{-- Order History Link (Now mapped safely to web.php) --}}
+                            <!--Order History Link-->
                             <li>
                                 <a class="dropdown-item py-2" href="{{ route('orders.index') }}">
                                     <i class="bi bi-clock-history me-2"></i> Order History
@@ -90,7 +90,7 @@
 
                             <li><hr class="dropdown-divider"></li>
 
-                            {{-- Logout Link --}}
+                            <!-- Logout Link-->
                             <li>
                                 <a class="dropdown-item text-danger py-2" href="{{ route('logout') }}"
                                 onclick="event.preventDefault(); document.getElementById('logout-form').submit();">
@@ -100,7 +100,7 @@
                         </ul>
                     </li>
 
-                    {{-- Hidden Logout Form required for Laravel POST security --}}
+                    <!--Hidden Logout Form required for Laravel POST security-->
                     <form id="logout-form" action="{{ route('logout') }}" method="POST" style="display: none;">
                         @csrf
                     </form>
@@ -110,6 +110,7 @@
         </div>
     </nav>
 
+    <!-- Slot for each page's content injection -->
     <main>
         @yield('content')
     </main>

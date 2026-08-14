@@ -20,6 +20,7 @@ use Throwable;
 
 class ChatController extends Controller
 {
+    // Loads and returns this session's (or logged-in user's) saved chat messages.
     public function history(Request $request): JsonResponse
     {
         $request->validate([
@@ -33,10 +34,7 @@ class ChatController extends Controller
             ? ChatConversation::where('user_id', Auth::id())->first()
             : ($sessionId ? ChatConversation::where('session_id', $sessionId)->first() : null);
 
-        // A conversation already linked to a real account must never be exposed to a logged-out
-        // request — the browser's localStorage session_id never gets cleared on logout, so without
-        // this check, logging out (or a second person on the same shared computer) would silently see
-        // the previous account's full chat history the moment the widget opens, no message needed.
+        // Don't show another account's chat history to a logged-out visitor.
         if ($conversation && !Auth::check() && $conversation->user_id !== null) {
             return response()->json(['messages' => []]);
         }
@@ -58,11 +56,7 @@ class ChatController extends Controller
         return response()->json(['messages' => $messages]);
     }
 
-    // Lets the customer start over when the conversation drifts or gets stuck on stale context — same
-    // lookup as history() so it clears the exact conversation the widget is currently showing. Only
-    // wipes messages, not the conversation row itself, since the row carries no state worth resetting
-    // (session_id/user_id linkage should persist so history() keeps resolving to the same conversation
-    // after clearing, rather than orphaning it or creating a duplicate on the next message).
+    // Deletes all messages in this conversation but keeps the conversation row itself.
     public function clear(Request $request): JsonResponse
     {
         $request->validate([
@@ -75,9 +69,7 @@ class ChatController extends Controller
             ? ChatConversation::where('user_id', Auth::id())->first()
             : ($sessionId ? ChatConversation::where('session_id', $sessionId)->first() : null);
 
-        // Same guard as history() — a logged-out request must never touch a conversation already
-        // linked to a real account, since a stale shared session_id would otherwise let a logged-out
-        // visitor delete a different account's chat history.
+        // Same guard as history() — don't let a logged-out visitor delete another account's chat.
         if ($conversation && (Auth::check() || $conversation->user_id === null)) {
             $conversation->messages()->delete();
         }
@@ -85,6 +77,7 @@ class ChatController extends Controller
         return response()->json(['status' => 'cleared']);
     }
 
+    // Main chat endpoint — answers one incoming message.
     public function handle(
         Request $request,
         OpenRouterService $ai,
@@ -109,11 +102,7 @@ class ChatController extends Controller
         $message = preg_replace('/-{2,}/', '-', $message);
         $message = preg_replace('/\s{2,}/', ' ', $message);
 
-        // Normalize "10k"/"2.5k" shorthand to a plain number (e.g. "10000") before any quantity regex
-        // runs downstream — applied once, here, so every quantity-parsing path benefits instead of
-        // patching each one individually. Found this session that "10k" wasn't recognized as a number
-        // anywhere, causing a message with an explicit product code and quantity to miss the
-        // deterministic carton-calculation path entirely and fall through to a free-text LLM reply.
+        // Converts "10k"/"2.5k" shorthand into a plain number, e.g. "10000".
         $message = preg_replace_callback(
             '/\b(\d+(?:\.\d+)?)k\b/i',
             fn ($m) => (string) (int) round(((float) $m[1]) * 1000),
@@ -125,9 +114,7 @@ class ChatController extends Controller
 
         $conversation = $this->resolveConversation($sessionId);
 
-        // resolveConversation() may have swapped in a brand-new session_id (see the "already claimed
-        // by a real account" guard above) — every buildResult() call below must reflect that new value
-        // so the client actually receives and syncs it, not the stale one that was rejected.
+        // resolveConversation() may have swapped in a new session_id — use that from here on.
         $sessionId = $conversation->session_id;
 
         $lastAssistantMessage = $conversation->messages()
@@ -153,34 +140,30 @@ class ChatController extends Controller
             return response()->json($result);
         }
 
-        // A2b. "Show alternative products" chip — finds a real alternative to whatever was just out of
-        // stock, instead of a semantic search on the literal phrase. Matched against all localized chip
-        // variants — clicking a chip sends its displayed (possibly Malay/Chinese) text verbatim, which
-        // the English-only literal regex previously here never recognized.
+        // A2b. "Show alternative products" chip click.
         if (ChatChips::matches('show_alternatives', trim($message))) {
+            // 1. Get what was just out of stock.
             $pending = $lastAssistantMessage->cart_action ?? null;
 
             if ($pending && !empty($pending['product_code']) && !empty($pending['category'])) {
+                // 2. Show real in-stock alternatives for it.
                 $result = $this->buildAlternativesResult($pending, $signals->lang, $sessionId, $alternativeFinder);
                 $this->persistChatTurn($conversation, $message, $result);
                 return response()->json($result);
             }
         }
 
-        // A2c. Free-text equivalent of the chip above (e.g. "can you show alternative products of
-        // HIT-CUP-001") — the chip click only fires from $pending cart_action state left over from an
-        // out-of-stock reply, but a customer just as often types the same request in their own words
-        // with an explicit code instead of clicking the button. Found this session that typed phrasing
-        // fell through to the general AI/semantic-search path instead, returning every size in the
-        // category unfiltered rather than the size-matched, in-stock-only result this dedicated finder
-        // guarantees.
+        // A2c. Typed version of the "Show alternative products" chip, e.g. "alternative for HIT-CUP-001".
         if (
+            // 1. Message mentions "alternative" and names a product code.
             preg_match('/\balternative(s)?\b|produk alternatif|pilihan lain|替代产品|其他选择|其他选项/i', $message)
             && preg_match('/\b([A-Z]{2,}-[A-Z0-9]+-\d+)\b/i', $message, $altCodeMatch)
         ) {
+            // 2. Look up that product.
             $altProduct = $supabase->getProductByCode(strtoupper($altCodeMatch[1]));
 
             if ($altProduct) {
+                // 3. Show real in-stock alternatives for it.
                 $result = $this->buildAlternativesResult(
                     ['product_code' => $altProduct['code'], 'category' => $altProduct['category']],
                     $signals->lang,
@@ -269,11 +252,8 @@ class ChatController extends Controller
 
         if ($availability = $availabilityResponder->respond($message, $contextProducts, $signals->lang)) {
 
-            // "Add to cart" only makes sense with exactly one unambiguous product; per-card buttons cover the multi-product case.
-            // Chips are sent AS the customer's own next message when clicked, so this must read in the
-            // customer's voice ("how many cartons do I need") — the "_you" variant reads as the agent's
-            // own question and, sent back to the agent, looks like it's asking the agent how many
-            // cartons the agent needs.
+            // "Add to cart" only shown for exactly one product — ambiguous with 2+, each card has its own button.
+            // Uses "how many cartons do I need" (not "...do you need"), since chips are sent as the customer's own message.
             $suggestions = count($contextProducts) === 1
                 ? [ChatChips::t('add_to_cart', $signals->lang), ChatChips::t('how_many_cartons_i', $signals->lang), ChatChips::t('show_similar', $signals->lang)]
                 : [ChatChips::t('how_many_cartons_i', $signals->lang), ChatChips::t('show_similar', $signals->lang)];
@@ -290,15 +270,13 @@ class ChatController extends Controller
             return response()->json($result);
         }
 
-        // C1. Bare product code, nothing else (e.g. just "HIT-CUP-001") — verify real stock before
-        // anything asks "how many cartons would you like?". None of the responders above trigger for
-        // this: purchase/carton need an explicit quantity or purchase-intent word, and the availability
-        // check above needs an "available"/"stock" keyword — a bare code has none of those, so it fell
-        // through to the free-text LLM path, which has no stock data (see PromptBuilder's STOCK CLAIM
-        // RULE) and confidently asked for a quantity on a product already confirmed out-of-stock.
+        // C1. Bare product code (e.g. just "HIT-CUP-001") — check real stock before asking for a quantity.
         if (
+            // 1. No quantity/purchase words in the message at all.
             !$signals->hasCartonIntent && !$signals->hasQuantity && !$signals->hasPurchaseIntent
+            // 2. The whole message is just a product code.
             && preg_match('/^([A-Z]{2,}-[A-Z0-9]+-\d+)[.!?]?$/i', $message, $bareCodeMatch)
+            // 3. Look up its real stock.
             && ($bareCode = $availabilityResponder->respondForCode($bareCodeMatch[1], $signals->lang)) !== null
         ) {
             $isOutOfStock = str_contains($bareCode['text'], 'out of stock') || str_contains($bareCode['text'], 'kehabisan stok') || str_contains($bareCode['text'], '缺货');
@@ -375,9 +353,7 @@ class ChatController extends Controller
         // ── STEP 3: DYNAMIC SUGGESTIONS & PRODUCT ATTACHMENT ──
 
         if (!empty($result['business_categories'])) {
-            // A business-scenario reply (e.g. "we'd recommend: Carry Bags") should offer chips for the
-            // categories it actually named, not the generic cups/containers default further below —
-            // that default is actively misleading for a non-food business scoped to Carry Bags only.
+            // Show chips for the categories this business reply actually named, not the generic default.
             $result['suggestions'] = array_slice(array_merge(
                 array_map(fn ($category) => $this->chipForCategory($category, $signals->lang), (array) $result['business_categories']),
                 [ChatChips::t('what_products', $signals->lang)]
@@ -417,12 +393,7 @@ class ChatController extends Controller
                 $signals->lang
             );
         } else {
-            // Also catches isAskingForDetails with no products (e.g. "what is bagasse" — a static
-            // knowledge-base definition, not a product lookup): cartonSuggestions() is meant for an
-            // actual 1-or-more-products case and was returning its "0 or 2+ products" default pair
-            // (View Details / Are they still available?) even when there was never a real product in
-            // context, leading nowhere when clicked. getDynamicSuggestions() below already has the
-            // correct handling for a "what/how/why" question with no products attached.
+            // Default case — includes knowledge-only answers like "what is bagasse" with no product.
             $result['products'] = $this->attachCartActions(
                 $result['products'] ?? []
             );
@@ -438,20 +409,15 @@ class ChatController extends Controller
         return response()->json($result);
     }
 
-    // Ties chat history to the account when logged in; a guest conversation gets "claimed" the moment they log in mid-chat, so nothing is lost.
+    // Finds or creates this session's conversation, linking it to the logged-in account if any.
     protected function resolveConversation(string $sessionId): ChatConversation
     {
         if (!Auth::check()) {
             $existing = ChatConversation::where('session_id', $sessionId)->first();
 
-            // A conversation already linked to a real account must never be handed back to a
-            // logged-out request just because the browser's localStorage still has the same
-            // session_id — nothing clears that value on logout. Without this check, logging out
-            // (or a second person using the same shared/public computer afterward) would show the
-            // previous account's full chat history instead of a fresh guest conversation. A new
-            // session_id is generated instead; the caller syncs it back to the client via the
-            // response so subsequent messages consistently use the new, unclaimed conversation.
+            // A stale session_id could still belong to another account after logout — never reuse it.
             if ($existing && $existing->user_id !== null) {
+                // Generate a brand-new session_id instead.
                 return ChatConversation::create(['session_id' => (string) Str::uuid()]);
             }
 
@@ -478,7 +444,7 @@ class ChatController extends Controller
         ]);
     }
 
-    // Finds and presents a real in-stock alternative — same category, matched by size first, falling back to a different size with an explanation.
+    // Finds a real in-stock alternative product and builds a reply showing it.
     protected function buildAlternativesResult(array $pending, string $lang, string $sessionId, \App\Services\Chat\AlternativeProductFinder $alternativeFinder): array
     {
         $found = $alternativeFinder->find(
@@ -533,6 +499,7 @@ class ChatController extends Controller
         return $result;
     }
 
+    // Picks the quick-reply buttons to show after a purchase attempt.
     protected function suggestionsForPurchase(array $purchase, string $lang): array
     {
         if (($purchase['cart_action']['type'] ?? null) === 'login_required') {
@@ -578,6 +545,7 @@ class ChatController extends Controller
         })->all();
     }
 
+    // Saves this turn's user message and the AI's reply into the conversation history.
     protected function persistChatTurn(ChatConversation $conversation, string $userMessage, array $result): void
     {
         try {
@@ -601,11 +569,13 @@ class ChatController extends Controller
         }
     }
 
+    // Generic error message shown when the AI fails to reply at all.
     protected function fallbackReply(string $message): string
     {
         return "Sorry, I'm having trouble looking that up right now. Could you try again in a moment, or ask in a different way?";
     }
 
+    // Picks quick-reply buttons based on what kind of AI reply this was.
     protected function getDynamicSuggestions(array $result, string $lowerMessage, QuickReplyResponder $quickReply, string $lang): array
     {
         if (!empty($result['products'])) {

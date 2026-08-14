@@ -362,11 +362,8 @@ class ProductRecommender
         return null;
     }
 
-    // "actually never mind, I need containers not cups" matched 'cup' (checked first in the keyword
-    // map) and returned Cups — completely backwards, since cups is exactly what's being ruled out in
-    // favor of containers. Same negation-blind-substring bug class as the lid-exclusion fix earlier —
-    // skip a keyword match if it's immediately preceded by a negation word, so the loop falls through
-    // to the category actually being asked for instead.
+    // skip a keyword match preceded by a negation word so the loop falls through to the requested category.
+    // e.g.: "never mind, containers not cups"
     protected function isNegatedKeyword(string $keyword, string $msg): bool
     {
         if (!ctype_alpha($keyword)) {

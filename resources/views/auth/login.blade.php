@@ -32,8 +32,7 @@
             </div>
         @endif
 
-        <!-- Catch-all for failed authentication attempts sent back from your AuthController -->
-        <!-- Fixed: Shows if the email key has an error, but password field passed initial presence validation -->
+        <!-- Catch-all for failed authentication attempts sent back from  AuthController -->
         @if($errors->has('email') && !$errors->has('password'))
             <div class="alert alert-danger text-center small py-2 mb-3">
                 {{ $errors->first('email') }}
@@ -47,7 +46,6 @@
             <!-- EMAIL -->
             <div class="mb-3">
                 <label for="email" class="form-label fw-medium small text-muted">Email Address</label>
-                <!-- Improved: Added dynamic form-control border check, adding Bootstrap 'form-control' class back -->
                 <input type="email"
                        id="email"
                        name="email"
@@ -58,7 +56,6 @@
                        required
                        autofocus>
 
-                <!-- Only shows field-specific validation errors (e.g., "The email field is required") -->
                 @error('email')
                     @if($errors->has('password'))
                         <div class="invalid-feedback">
