@@ -7,20 +7,13 @@ use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 
-/**
- * OpenRouter's free-model daily quota (50 req/day) is shared across every
- * model on the account — once one model 429s with limit_source
- * "openrouter_free_tier_daily", every other free model will too. Without
- * this, LLMClient and IntentExtractor kept cycling through all configured
- * models on every single chat message, each attempt taking up to 15s to
- * fail, making the bot feel hung/broken for the rest of the day once the
- * quota was hit. This caches the reset time from the 429 response so
- * later calls fail instantly instead of re-hitting the API.
- */
+// Tracks OpenRouter free-tier quota/outage state 
+// so a known-bad model isn't retried on every message.
 class OpenRouterRateLimiter
 {
     protected const CACHE_KEY = 'openrouter:free_tier_exhausted_until';
 
+    // True if the free-tier daily quota is still marked as exhausted.
     public function isExhausted(): bool
     {
         $until = Cache::get(self::CACHE_KEY);
@@ -28,6 +21,7 @@ class OpenRouterRateLimiter
         return $until !== null && now()->timestamp < $until;
     }
 
+    // Caches the quota reset time from a 429 response, so later calls skip straight to paid.
     public function markExhaustedFromResponse(Response $res): void
     {
         $body = $res->json();
@@ -43,20 +37,10 @@ class OpenRouterRateLimiter
     }
 
     protected const FLAKY_CACHE_KEY = 'openrouter:free_tier_recently_flaky_until';
-    // Logs from 2026-08-09 showed every pooled free model timing out identically across
-    // requests spaced 20-40s+ apart over a continuous 7+ minute stretch — that's sustained
-    // outage behaviour, not a brief blip, so a 20s window was expiring between tests before
-    // it ever got to skip anything. 120s gives it a real chance to catch a customer's next
-    // message (or this request's own second LLM call) during that kind of extended dip,
-    // while still self-healing quickly once free tier actually recovers.
+    // 120s window — long enough to catch the next message during a sustained free-tier outage.
     protected const FLAKY_TTL_SECONDS = 120;
 
-    // Daily-quota exhaustion (above) only ever gets set by an explicit 429 — but the far more
-    // common failure in practice is a plain connection timeout on every pooled free model,
-    // which isn't a quota problem at all and never trips isExhausted(). This is a short-lived
-    // "free tier just failed outright a moment ago" flag so the very next call — whether it's
-    // this same request's second LLM call, or the next customer message a few seconds later —
-    // can skip straight to paid instead of re-discovering the same timeout itself.
+    // True if free-tier just failed (e.g. timed out) a moment ago, even without an explicit 429.
     public function isRecentlyFlaky(): bool
     {
         $until = Cache::get(self::FLAKY_CACHE_KEY);
@@ -64,6 +48,7 @@ class OpenRouterRateLimiter
         return $until !== null && now()->timestamp < $until;
     }
 
+    // Marks free-tier as flaky for the next FLAKY_TTL_SECONDS, so the next call skips straight to paid.
     public function markRecentlyFlaky(): void
     {
         Cache::put(self::FLAKY_CACHE_KEY, now()->addSeconds(self::FLAKY_TTL_SECONDS)->timestamp, self::FLAKY_TTL_SECONDS);
@@ -71,7 +56,8 @@ class OpenRouterRateLimiter
 
     protected const CREDIT_CACHE_KEY = 'openrouter:credit_remaining';
 
-    // Guards the paid fallback so a demo-day budget doesn't get drained by an unattended free-tier outage — checked at most once every 5 minutes, and fails CLOSED (skips the paid model) if the balance can't be confirmed, rather than risking uncontrolled spend.
+    // Checks if enough paid credit remains to use the fallback. Cached for 5 minutes,
+    // and fails closed (blocks paid) if the balance can't be confirmed.
     public function paidFallbackAvailable(string $apiKey, float $minRemaining): bool
     {
         $remaining = Cache::remember(self::CREDIT_CACHE_KEY, 300, function () use ($apiKey) {
