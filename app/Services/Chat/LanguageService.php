@@ -4,6 +4,7 @@ namespace App\Services\Chat;
 
 class LanguageService
 {
+    // reference vocab to guess messages' language
     protected array $keywords = [
         'ms' => [
             'saya', 'nak', 'berapa', 'bungkusan', 'makanan', 'untuk',
@@ -45,9 +46,8 @@ class LanguageService
         ]
     ];
 
-    // $fallback — the conversation's established language (e.g. from the previous turn). Used when
-    // this message alone has no language signal (a bare "16oz" mid-Chinese-conversation, for example),
-    // instead of silently defaulting to English and breaking the language chain.
+    // $fallback — use language from previous turn
+    // Used when this message alone has no language signal
     public function detect(string $text, ?string $fallback = null): string
     {
         $text = strtolower($text);
@@ -60,8 +60,8 @@ class LanguageService
         $msScore = $this->scoreLanguage($text, 'ms');
         $enScore = $this->scoreLanguage($text, 'en');
 
-        // No signal either way (including the 0-0 case) — carry forward the established
-        // conversation language rather than defaulting to English.
+        // score equal, use MS else EN
+        // if both are 0, use fallback or default to EN
         if ($msScore === $enScore) {
             return $fallback ?? 'en';
         }
@@ -69,25 +69,17 @@ class LanguageService
         return $msScore > $enScore ? 'ms' : 'en';
     }
 
+    // checks score of a text to compare score between languages
     protected function scoreLanguage(string $text, string $lang): int
     {
         $score = 0;
 
         foreach ($this->keywords[$lang] as $word) {
-            // Malay is agglutinative — prefixes and suffixes attach directly onto the root with no
-            // space ("boleh" -> "bolehkah", "kompos" -> "dikomposkan"), so a \b-bounded match only ever
-            // catches the bare, uninflected root and silently misses every inflected form actually used
-            // in real sentences. Plain substring matching catches the root wherever it appears instead.
-            // English keeps strict \b boundaries below since its list includes very short words ("a",
-            // "i", "to", "in") that would false-match inside unrelated words otherwise.
-            //
-            // Found this session: short Malay roots (<=4 letters, e.g. "apa") have the exact same
-            // false-match risk as English's short words — "any capacity" scored as Malay purely because
-            // "capacity" contains the substring "apa". Those short/common roots are rarely inflected in
-            // practice anyway, so they use \b boundaries too; only the longer, more distinctive roots
-            // that genuinely need affix support (boleh, kompos, ...) keep plain substring matching.
+            // Long Malay roots (>4 letters) use substring matching
             $matches = ($lang === 'ms' && mb_strlen($word) > 4)
                 ? str_contains($text, $word)
+                // Short words <=4 letters use \b boundaries instead, to avoid false matches
+                // stricter, detect only the word stand alone, not part of another word
                 : (bool) preg_match('/\b' . preg_quote($word, '/') . '\b/i', $text);
 
             if ($matches) {

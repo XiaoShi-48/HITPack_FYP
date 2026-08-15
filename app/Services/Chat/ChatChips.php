@@ -2,11 +2,7 @@
 
 namespace App\Services\Chat;
 
-/**
- * Localized text for suggestion chips — kept in one place instead of
- * scattered English-only literals across ChatController/QuickReplyResponder,
- * so a chip always matches the language of the reply it's attached to.
- */
+// One place for every quick-reply chip's text, in all 3 languages.
 class ChatChips
 {
     protected static array $chips = [
@@ -44,23 +40,20 @@ class ChatChips
         'custom_quantity'      => ['en' => 'Custom quantity', 'ms' => 'Kuantiti tersuai', 'zh' => '自定义数量'],
     ];
 
+    // Returns one chip's text in the given language, falling back to English.
     public static function t(string $key, string $lang): string
     {
         return self::$chips[$key][$lang] ?? self::$chips[$key]['en'] ?? $key;
     }
 
-    // All localized variants for one chip key — used to hand navigation chips (view_cart, checkout)
-    // to the frontend so its click handler can recognize them regardless of conversation language,
-    // instead of hardcoding the English literal only.
+    // Returns all 3 language versions of one chip
+    // so a click is recognized in any language.
     public static function variants(string $key): array
     {
         return array_values(self::$chips[$key] ?? []);
     }
 
-    // Checks whether $message is exactly one of this chip's localized variants (any language) —
-    // clicking a suggestion chip sends its displayed text verbatim as the outgoing message (see
-    // chat-widget.blade.php), so a Malay/Chinese chip click was never recognized by the English-only
-    // literal regexes previously used in QuickReplyResponder/ChatController for this exact purpose.
+    // Checks if $message exactly matches one of this chip's localized texts (any language).
     public static function matches(string $key, string $message): bool
     {
         $variants = self::$chips[$key] ?? null;
@@ -80,7 +73,7 @@ class ChatChips
         return false;
     }
 
-    // "500 pcs" / "500 keping" / "500件"
+    // Formats a quantity for display, e.g. "500 pcs" / "500 keping" / "500件".
     public static function qty(int $n, string $lang): string
     {
         return match ($lang) {
@@ -90,7 +83,8 @@ class ChatChips
         };
     }
 
-    // "2 Cartons (1000 pcs)" / "2 Karton (1000 keping)" / "2箱（1000件）"
+    // Formats a carton label for display 
+    // e.g. "2 Cartons (1000 pcs)" / "2 Karton (1000 keping)" / "2箱（1000件）".
     public static function cartonLabel(int $cartons, int $pcs, string $lang): string
     {
         return match ($lang) {

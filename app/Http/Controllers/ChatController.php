@@ -29,24 +29,31 @@ class ChatController extends Controller
 
         $sessionId = $request->query('session_id');
 
-        // Logged-in: history follows the account across devices, not just the browser holding session_id.
+        //check if user is logged in
         $conversation = Auth::check()
+            // user is logged in, get the conversation for the user
             ? ChatConversation::where('user_id', Auth::id())->first()
+            // user is not logged in, get the conversation for the session_id
+            // if session_id is null, return null
             : ($sessionId ? ChatConversation::where('session_id', $sessionId)->first() : null);
 
-        // Don't show another account's chat history to a logged-out visitor.
+        // Conversation found but not the logged-in user's
         if ($conversation && !Auth::check() && $conversation->user_id !== null) {
             return response()->json(['messages' => []]);
         }
 
+        // If no conversation exists yet
         if (!$conversation) {
             return response()->json(['messages' => []]);
         }
 
+        // Return the messages
         $messages = $conversation->messages()
+        //sort by id ascending so that the oldest message is first
             ->orderBy('id')
             ->get()
             ->map(fn ($m) => [
+                // assistant or user
                 'role' => $m->role,
                 'content' => $m->content,
                 'products' => $m->products ?? [],
@@ -56,7 +63,7 @@ class ChatController extends Controller
         return response()->json(['messages' => $messages]);
     }
 
-    // Deletes all messages in this conversation but keeps the conversation row itself.
+    // Deletes all messages in this conversation
     public function clear(Request $request): JsonResponse
     {
         $request->validate([
@@ -69,7 +76,7 @@ class ChatController extends Controller
             ? ChatConversation::where('user_id', Auth::id())->first()
             : ($sessionId ? ChatConversation::where('session_id', $sessionId)->first() : null);
 
-        // Same guard as history() — don't let a logged-out visitor delete another account's chat.
+        // Conversation found but not the logged-in user's -> delete
         if ($conversation && (Auth::check() || $conversation->user_id === null)) {
             $conversation->messages()->delete();
         }
@@ -77,7 +84,7 @@ class ChatController extends Controller
         return response()->json(['status' => 'cleared']);
     }
 
-    // Main chat endpoint — answers one incoming message.
+    // Main chat endpoint
     public function handle(
         Request $request,
         OpenRouterService $ai,
@@ -96,13 +103,15 @@ class ChatController extends Controller
             'session_id' => 'nullable|string|max:64',
         ]);
 
+        // ensure message clean before any intent classification or AI calls
         $message = trim($request->input('message'));
 
         // Normalize repeated hyphens/whitespace (e.g. "hit-cup--009") before any code regex runs downstream.
         $message = preg_replace('/-{2,}/', '-', $message);
         $message = preg_replace('/\s{2,}/', ' ', $message);
 
-        // Converts "10k"/"2.5k" shorthand into a plain number, e.g. "10000".
+        // Converts "10k"/"2.5k" shorthand into a plain number
+        // e.g. "10000".
         $message = preg_replace_callback(
             '/\b(\d+(?:\.\d+)?)k\b/i',
             fn ($m) => (string) (int) round(((float) $m[1]) * 1000),
@@ -110,6 +119,8 @@ class ChatController extends Controller
         );
 
         $lowerMessage = strtolower($message);
+        //get session id from request or generate a new one if not provided
+        //uuid is used to generate a unique session id
         $sessionId = $request->input('session_id') ?: (string) Str::uuid();
 
         $conversation = $this->resolveConversation($sessionId);
@@ -122,8 +133,10 @@ class ChatController extends Controller
             ->orderBy('id', 'desc')
             ->first();
 
-        // A bare reply with no language signal of its own (e.g. "16oz" mid-Chinese-conversation) should
-        // stay in whatever language the conversation was already in, not silently default to English.
+        // A bare reply with no language signal of its own 
+        // (e.g. "16oz" mid-Chinese-conversation) 
+        // should stay in chinese
+        // not silently default to English.
         $fallbackLang = $lastAssistantMessage
             ? app(\App\Services\Chat\LanguageService::class)->detect($lastAssistantMessage->content)
             : null;
