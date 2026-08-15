@@ -101,6 +101,21 @@ class IntentClassifier
         return (bool) preg_match('/\b(medium|regular size|sederhana|中杯|中等)\b/iu', $message);
     }
 
+    // A price ceiling alone (e.g. "under rm500") is directly answerable by filtering the catalog, no clarification needed.
+    public static function isPriceOnlyIntent(string $message): bool
+    {
+        return (bool) preg_match('/\b(?:under|below|less than|bawah|rm)\s*(?:rm)?\s*\d+\b/i', $message);
+    }
+
+    // "What do you have/sell?" is a request to browse the whole catalog, not a missing detail.
+    public static function isBrowseEverythingQuery(string $message): bool
+    {
+        return (bool) preg_match(
+            '/\b(what (?:do you have|do you sell|products? do you (?:have|offer|sell))|show me everything|apa (?:yang )?(?:awak|kamu) (?:ada|jual)|你们卖什么)\b/iu',
+            $message
+        );
+    }
+
     // RuleResponder answers deterministic single-topic messages (delivery, payment, discount) by
     // returning immediately on the first match — correct for a single-topic message, but found this
     // session that a compound message ("show me cups AND do you deliver to Sabah AND how do I pay")

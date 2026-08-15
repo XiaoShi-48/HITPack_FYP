@@ -256,7 +256,7 @@ class OpenRouterService
             && collect($lastTwoAssistantTurns)->every(fn ($c) => str_ends_with(trim($c), '?'));
 
         // Deterministic cup-size ask — doesn't depend on LLM/quota availability like it used to.
-        if (!$hasAskedTooManyClarifications && $this->needsCupSizeClarification($message, $history)) {
+        if (!$hasAskedTooManyClarifications && $this->products->needsCupSizeClarification($message, $history)) {
             return [
                 'reply' => match ($lang) {
                     'ms' => 'Saiz berapa (ml atau oz) yang anda perlukan untuk cawan ini?',
@@ -267,15 +267,14 @@ class OpenRouterService
             ];
         }
 
-        // A category + explicit quantity (e.g. "need bowls for 300 pax") is a direct product request, not a business description — skips clarification/scenario detour below. "orang" = Malay for "people".
-        $isDirectCategoryRequest = $this->products->detectCategoryHint($message) !== null
-            && (bool) preg_match('/\d+\s*(pcs|pieces|units|pax|people|person|orang)\b/i', $message);
+        // A category + explicit quantity (e.g. "need bowls for 300 pax") is a direct product request, not a business description — skips clarification/scenario detour below.
+        $isDirectCategoryRequest = $this->products->isDirectCategoryRequest($message);
 
         // Same idea as $isDirectCategoryRequest above, for a plain budget question — a price ceiling alone is directly answerable by filtering the catalog, no clarification needed.
-        $hasPriceOnlyIntent = (bool) preg_match('/\b(?:under|below|less than|bawah|rm)\s*(?:rm)?\s*\d+\b/i', $message);
+        $hasPriceOnlyIntent = IntentClassifier::isPriceOnlyIntent($message);
 
         // A message naming 2+ real catalog categories directly is a compound direct product request, not a business description — same reasoning as $isDirectCategoryRequest above.
-        $isMultiCategoryDirectRequest = count($this->products->detectAllCategoryHints($message)) >= 2;
+        $isMultiCategoryDirectRequest = $this->products->isMultiCategoryDirectRequest($message);
 
         // A "biggest/smallest/medium size you have" reply is a complete answer to the size question already asked — same reasoning as the other direct-request bypasses above.
         $isSizeTierAnswer = IntentClassifier::isBiggestQuery($message)
@@ -289,10 +288,7 @@ class OpenRouterService
         }
 
         // "What do you have/sell?" is a request to browse the whole catalog, not a missing detail — same reasoning as the other direct-request bypasses above.
-        $isBrowseEverythingRequest = (bool) preg_match(
-            '/\b(what (?:do you have|do you sell|products? do you (?:have|offer|sell))|show me everything|apa (?:yang )?(?:awak|kamu) (?:ada|jual)|你们卖什么)\b/iu',
-            $message
-        );
+        $isBrowseEverythingRequest = IntentClassifier::isBrowseEverythingQuery($message);
 
         // Same fresh-browse-request rule as the filters below — otherwise IntentExtractor can carry over needs_clarification/is_business_scenario from an unrelated earlier turn (e.g. "show me containers" inheriting a compartment question from a much older kimchi/rice conversation).
         $intentData = $this->intentExtractor->extract($message, $isFreshBrowseRequest ? [] : $history, $lang);
@@ -355,7 +351,7 @@ class OpenRouterService
         }
 
         // Same fresh-browse-request rule as above — don't inherit a stale price/size filter.
-        $extractedFilters = $this->parseSearchFilters($message, $isFreshBrowseRequest ? [] : $history);
+        $extractedFilters = $this->products->parseSearchFilters($message, $isFreshBrowseRequest ? [] : $history);
 
         if (!empty($intentData['price_max']) && is_numeric($intentData['price_max'])) {
             $extractedFilters['price_max'] = $intentData['price_max'];
@@ -438,7 +434,7 @@ class OpenRouterService
                     // 2. Drop the size filter for non-Cups categories — an oz/ml size is almost always about a cup, not this category.
                     unset($perCategoryFilters['size_oz'], $perCategoryFilters['size_ml'], $perCategoryFilters['size_mm']);
                     // 3. Also strip cup wording from the raw search text, since a lingering "10oz cup" mention still biases the semantic search even with the filter removed.
-                    $categorySearchContext = $this->stripCupLanguage($categorySearchContext);
+                    $categorySearchContext = $this->products->stripCupLanguage($categorySearchContext);
                 }
                 $products = array_merge(
                     $products,
@@ -452,14 +448,14 @@ class OpenRouterService
             // Same fix as the multi-category loop above, for when only one category was named this turn but its size filter was actually established for Cups earlier.
             if (($requestedCategories[0] ?? null) !== 'Cups' && $sizeWasForCups) {
                 unset($singleCategoryFilters['size_oz'], $singleCategoryFilters['size_ml'], $singleCategoryFilters['size_mm']);
-                $singleCategorySearchContext = $this->stripCupLanguage($singleCategorySearchContext);
+                $singleCategorySearchContext = $this->products->stripCupLanguage($singleCategorySearchContext);
             }
 
             $products = $this->products->recommend($singleCategorySearchContext, $singleCategoryFilters);
         }
 
         // Deterministic "our largest size is X" notice — never depends on the LLM remembering to mention the requested size wasn't available.
-        $sizeExceedsNote = $this->buildSizeExceedsNote($products, $lang);
+        $sizeExceedsNote = $this->products->buildSizeExceedsNote($products, $lang);
 
         // The oz figure is read off the actual matched product, not IntentExtractor's own raw ml/30 conversion — those two can disagree when the naive conversion lands on a size we don't carry.
         $actualMatchedOz = null;
@@ -468,12 +464,12 @@ class OpenRouterService
         }
 
         $sizeConvertedNote = (!$sizeExceedsNote && $sizeWasUnitConverted && !empty($products) && $actualMatchedOz !== null)
-            ? $this->buildSizeConvertedNote($convertedFromMl, $actualMatchedOz, $lang)
+            ? $this->products->buildSizeConvertedNote($convertedFromMl, $actualMatchedOz, $lang)
             : null;
 
         // Mirror image of sizeExceedsNote — catches when the closest match is actually BIGGER than requested (e.g. "5oz" -> our smallest is 8oz), which neither sizeExceedsNote nor sizeConvertedNote ever catches.
         $sizeUndersizedNote = (!$sizeExceedsNote && !$sizeConvertedNote)
-            ? $this->buildSizeUndersizedNote($products, $lang)
+            ? $this->products->buildSizeUndersizedNote($products, $lang)
             : null;
 
         // Mirrors the size-exceeds note above, for compartment count — never depends on the LLM stating a limit it wasn't reliably given.
@@ -567,64 +563,6 @@ class OpenRouterService
         ];
     }
 
-    // Fires when a downsize was needed because nothing met the requested size — tells the customer our largest instead of silently substituting. Skipped within a 30ml tolerance, since that's the same real-world size once rounding is accounted for.
-    protected function buildSizeExceedsNote(array $products, string $lang): ?string
-    {
-        if (empty($products) || empty($products[0]['_downsized'])) {
-            return null;
-        }
-
-        if (($products[0]['_distance'] ?? PHP_INT_MAX) <= 30) {
-            return null;
-        }
-
-        if (!preg_match('/(\d+)\s*(oz|ml|mm)\b/i', $products[0]['name'] ?? '', $m)) {
-            return null;
-        }
-
-        $largest = $m[1] . $m[2];
-
-        return match ($lang) {
-            'ms' => "Maaf, saiz terbesar kami untuk ini ialah {$largest}. Berikut adalah pilihan terbesar yang ada:",
-            'zh' => "抱歉，我们目前最大的尺寸是 {$largest}。以下是我们现有的最大选择：",
-            default => "Sorry, our largest size for this is {$largest}. Here are the biggest options we have:",
-        };
-    }
-
-    // Mirror image of buildSizeExceedsNote() — fires when the closest match had to be sized UP instead of down (e.g. "5oz" -> our smallest is 8oz), a gap neither of the other two notes catches. Same 30ml tolerance.
-    protected function buildSizeUndersizedNote(array $products, string $lang): ?string
-    {
-        if (empty($products) || !array_key_exists('_downsized', $products[0]) || $products[0]['_downsized'] !== false) {
-            return null;
-        }
-
-        if (($products[0]['_distance'] ?? 0) <= 30) {
-            return null;
-        }
-
-        if (!preg_match('/(\d+)\s*(oz|ml|mm)\b/i', $products[0]['name'] ?? '', $m)) {
-            return null;
-        }
-
-        $smallest = $m[1] . $m[2];
-
-        return match ($lang) {
-            'ms' => "Maaf, saiz terkecil kami untuk ini ialah {$smallest}. Berikut adalah pilihan terkecil yang ada:",
-            'zh' => "抱歉，我们目前最小的尺寸是 {$smallest}。以下是我们现有的最小选择：",
-            default => "Sorry, our smallest size for this is {$smallest}. Here are the smallest options we have:",
-        };
-    }
-
-    // Fires when the stated size was converted to our catalog's unit (e.g. "500ml" -> our 16oz cup) — states the conversion as fact instead of leaving it to the LLM's inconsistent narrative.
-    protected function buildSizeConvertedNote(int|float $fromMl, int|float $toOz, string $lang): string
-    {
-        return match ($lang) {
-            'ms' => "Saiz {$fromMl}ml paling hampir dengan saiz {$toOz}oz kami:",
-            'zh' => "{$fromMl}ml 最接近我们的 {$toOz}oz 尺寸：",
-            default => "{$fromMl}ml is closest to our {$toOz}oz size:",
-        };
-    }
-
     // Attaches real products to a static material-definition answer (e.g. "what is bagasse") so a follow-up like "still available?" has something to resolve against. Name-based lookup, scoped to topics with one exact, reliable material keyword.
     protected function attachMaterialProducts(string $topic): array
     {
@@ -690,104 +628,4 @@ class OpenRouterService
         };
     }
 
-    // Strips oz/ml/mm numbers AND the word "cup" from search text, since the word alone still biases a non-Cups category search toward cup-shaped items even with the numeric filter removed.
-    protected function stripCupLanguage(string $text): string
-    {
-        $text = preg_replace('/\b\d+\s*(oz|ml|mm)\b/i', '', $text);
-        $text = preg_replace('/\b(cups?|cawan)\b/i', '', $text);
-        $text = str_replace('杯', '', $text);
-
-        return $text;
-    }
-
-    // True if a cup was requested with no size given anywhere recent, so the customer should be asked.
-    protected function needsCupSizeClarification(string $message, array $history): bool
-    {
-        if (preg_match('/\b[A-Z]{2,}-[A-Z0-9]+-\d+\b/i', $message)) {
-            return false;
-        }
-
-        // "Cheapest" is itself a complete, size-agnostic request — asking for a size first defeats the point.
-        if (IntentClassifier::isCheapestQuery($message)) {
-            return false;
-        }
-
-        // Same idea — "the biggest/smallest/medium size you have" already answers the size question.
-        if (
-            IntentClassifier::isBiggestQuery($message)
-            || IntentClassifier::isSmallestQuery($message)
-            || IntentClassifier::isMediumQuery($message)
-        ) {
-            return false;
-        }
-
-        // "Compare all your cup options" is asking about the whole category, not picking one SKU.
-        if (IntentClassifier::isCompareAllQuery($message)) {
-            return false;
-        }
-
-        if ($this->products->detectCategoryHint($message) !== 'Cups') {
-            return false;
-        }
-
-        $sizePattern = '/\b\d+\s*(?:ml|oz|mm)\b/i';
-
-        if (preg_match($sizePattern, $message)) {
-            return false;
-        }
-
-        // Only the most recent exchange — checking the full history let an old size answer pin every later cup search to it indefinitely.
-        foreach (array_slice($history, -2) as $turn) {
-            if (preg_match($sizePattern, $turn['content'] ?? '')) {
-                return false;
-            }
-        }
-
-        return true;
-    }
-
-    // Regex-based fallback extraction of price/size filters from the message and recent history.
-    protected function parseSearchFilters(string $message, array $history): array
-    {
-        $filters = [];
-
-        $fullText = strtolower($message);
-
-        // Recent turns only — an old size/price shouldn't keep filtering every later search for the rest of the chat.
-        foreach (array_slice($history, -4) as $turn) {
-            if (($turn['role'] ?? null) !== 'user') {
-                continue;
-            }
-            $fullText .= ' ' . strtolower($turn['content']);
-        }
-
-        // Price — requires a signal word (under/below/etc) before the number, so "500ml" doesn't get misread as price_max=500.
-        if (preg_match('/\b(?:under|below|less than|bawah|rm)\s*(?:rm)?\s*(\d+)/i', $fullText, $m)) {
-            $filters['price_max'] = (int) $m[1];
-        }
-
-        // A message naming 2+ distinct sizes of the same unit (e.g. "compare 2oz and 4oz") wants both shown, not collapsed down to whichever this regex matches first.
-        preg_match_all('/(\d+)\s*ml\b/i', strtolower($message), $mlMatches);
-        $hasMultipleMlInMessage = count(array_unique($mlMatches[1] ?? [])) >= 2;
-
-        preg_match_all('/(\d+)\s*oz\b/i', strtolower($message), $ozMatches);
-        $hasMultipleOzInMessage = count(array_unique($ozMatches[1] ?? [])) >= 2;
-
-        // ml
-        if (!$hasMultipleMlInMessage && preg_match('/(\d+)\s*ml\b/i', $fullText, $m)) {
-            $filters['size_ml'] = (int) $m[1];
-        }
-
-        // oz
-        if (!$hasMultipleOzInMessage && preg_match('/(\d+)\s*oz\b/i', $fullText, $m)) {
-            $filters['size_oz'] = (int) $m[1];
-        }
-
-        // mm
-        if (preg_match('/(\d+)\s*mm\b/i', $fullText, $m)) {
-            $filters['size_mm'] = (int) $m[1];
-        }
-
-        return $filters;
-    }
 }
