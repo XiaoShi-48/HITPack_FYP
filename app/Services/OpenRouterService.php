@@ -130,16 +130,19 @@ class OpenRouterService
             return $reply;
         }
 
+        // Deterministic microwave-safety answer — checked before canAnswer() below for the same reason
+        // as composting above: a message like "can I microwave a bagasse container?" contains the
+        // literal word "bagasse", which canAnswer() matches on and would otherwise answer with the
+        // flat generic material definition, completely ignoring the actual microwave question asked.
+        if ($reply = $this->materialSafety->respondMicrowave($message, $msg, $lang, $contextProducts)) {
+            return $reply;
+        }
+
         if ($this->knowledge->canAnswer($msg)) {
             return [
                 'reply' => $this->knowledge->answer($lang, $msg),
                 'products' => $this->attachMaterialProducts($this->knowledge->topicFor($msg)),
             ];
-        }
-
-        // Deterministic microwave-safety answer — see MaterialSafetyResponder.
-        if ($reply = $this->materialSafety->respondMicrowave($message, $msg, $lang, $contextProducts)) {
-            return $reply;
         }
 
         // Not a static topic, but still a genuine question — escalate to knowledge_cache/Tavily before falling to generic search.
