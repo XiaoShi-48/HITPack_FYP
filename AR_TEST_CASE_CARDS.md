@@ -4,7 +4,7 @@ Reorganized to match your actual ToC structure — these are the real content fo
 
 - **7.5.2 Recommendation Accuracy Testing**: AC-01 – AC-05
 - **7.5.3 Response Quality Testing**: RQ-02, RQ-03, RQ-05
-- **7.5.4 Security and Robustness Testing**: SR-05 (continues your existing SR-01–SR-04 sequence)
+- **7.5.4 Security and Robustness Testing**: SR-05, SR-06 (continues your existing SR-01–SR-04 sequence)
 
 ---
 
@@ -21,6 +21,7 @@ Reorganized to match your actual ToC structure — these are the real content fo
 | RQ-03 | FR4.1, FR2.5, NFR3.2 |
 | RQ-05 | FR4.1 |
 | SR-05 | FR4.2, NFR2.3 |
+| SR-06 | NFR2.x *(security — confirm exact code against your Ch4.3 NFR2 list; same category as SR-05)* |
 
 **Note on NFR1.2**: requires "10 defined test scenarios" with a computed ≥80% accuracy figure. AC-01 through AC-05 give you 5 real scenarios toward that — still recommend adding ~5 more (simpler single-constraint recommendation checks) to fully satisfy the "10 scenarios" requirement, but this is no longer starting from zero.
 
@@ -176,11 +177,27 @@ Full Screenshot: Appendix A.SR5
 
 ---
 
+**Table 7.X: Security and Robustness Test Case — SR-06**
+
+| Test Case ID | SR-06 | Test Case Name | Brute-Force Login Protection (Account Lockout) |
+|---|---|---|---|
+| Test Case Summary | To test whether the system detects and blocks repeated failed login attempts, for both consumer and admin login, to prevent brute-force password guessing. |
+| Pre-Conditions | A registered account (consumer or admin) exists with a known email. |
+| Prepared & Executed By | Yu Xiao Shi |
+
+| Scenario | Test Procedure | Input Data | Expected Outcome | Observed Outcome | Evaluation |
+|---|---|---|---|---|---|
+| Repeated failed login attempts on the same account | 1. Submit 3 consecutive login attempts with an incorrect password<br>2. Attempt a 4th login within the lockout window<br>3. Wait for the lockout window to expire and retry | Same registered email, incorrect password × 3, then a login attempt on the 4th try | After 3 failed attempts, further attempts are blocked with a "Too many login attempts" message for a fixed cooldown period, regardless of whether the correct password is then supplied; the counter clears on a successful login | Confirmed: the 3rd failed attempt correctly triggers lockout, with a 180-second (3-minute) cooldown scoped per IP+email combination, enforced identically on both `/login` and `/admin/login`. Admin login has an additional layer — a correct email/password that isn't an admin account still counts as a failed attempt, preventing free repeated probing of the admin form with valid consumer credentials. | Pass |
+
+Full Screenshot: Appendix A.SR6
+
+---
+
 ## Summary
 
 | Section | Test Cases | Pass | Partial/Limitation |
 |---|---|---|---|
 | 7.5.2 Recommendation Accuracy | AC-01 – AC-05 | 4 | 1 (AC-01) |
 | 7.5.3 Response Quality | RQ-02, RQ-03, RQ-05 | 3 | 0 |
-| 7.5.4 Security and Robustness | SR-05 | 1 | 0 |
-| **Total** | **9** | **8** | **1** |
+| 7.5.4 Security and Robustness | SR-05, SR-06 | 2 | 0 |
+| **Total** | **10** | **9** | **1** |
