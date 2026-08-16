@@ -45,6 +45,8 @@ class ScenarioResponder
     // Only fires for "I own/run/sell a..." — a food item just mentioned in passing stays with the normal recommendation flow.
     protected string $ownershipPattern = '/\b(i\s+(?:own|run|have|operate|sell|manage)|saya\s+(?:ada|jual|memiliki|uruskan)|我(?:开|卖|经营))\b/iu';
 
+    public function __construct(protected ProductRecommender $products) {}
+
     public function respond(string $msg, string $lang): ?array
     {
         if (!preg_match($this->ownershipPattern, $msg)) {
@@ -53,6 +55,13 @@ class ScenarioResponder
 
         foreach ($this->scenarios as $scenario) {
             if (preg_match($scenario['match'], $msg)) {
+                // Trust categories the customer already named directly (e.g. "cups and
+                // containers") over the generic scenario default.
+                $namedCategories = $this->products->detectAllCategoryHints($msg);
+                if (!empty($namedCategories)) {
+                    $scenario = array_merge($scenario, ['categories' => $namedCategories]);
+                }
+
                 return $this->buildResponse($scenario, $lang);
             }
         }
