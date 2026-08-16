@@ -26,6 +26,7 @@ export default defineConfig({
 
                 // Page-specific JS files
                 'resources/js/home.js',
+                'resources/js/admin/products.js',
             ],
             refresh: true,
         }),
