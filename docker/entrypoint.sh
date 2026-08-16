@@ -10,4 +10,8 @@ php artisan route:cache
 php artisan view:cache
 php artisan migrate --force
 
+# Scoped to AdminUserSeeder only (not the full db:seed) — resets just the admin
+# account to a known-good state on every deploy, without touching products/sales data.
+php artisan db:seed --class=AdminUserSeeder --force
+
 exec supervisord -c /etc/supervisor/conf.d/supervisord.conf
