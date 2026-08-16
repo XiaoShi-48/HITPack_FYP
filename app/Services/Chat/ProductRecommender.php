@@ -61,6 +61,15 @@ class ProductRecommender
             }
         }
 
+        // 3b. Material Locking — a different-material product (e.g. paper bowl) can still rank for "bagasse container", since embedding similarity doesn't guarantee material match.
+        $materialHint = $this->detectMaterialHint($msg);
+        if ($materialHint) {
+            $materialLocked = array_filter($products, fn ($p) => str_contains(strtolower($p['name']), $materialHint));
+            if (!empty($materialLocked)) {
+                $products = $materialLocked;
+            }
+        }
+
         // 4. Name-level exclusion (Lids vs Cups vs Trays)
         $products = $this->excludeByIntent($products, $msg);
 
@@ -370,6 +379,36 @@ class ProductRecommender
             if ($this->categoryKeywordMatches($keyword, $msg) && !$this->isNegatedKeyword($keyword, $msg)) {
                 return $category;
             }
+        }
+
+        return null;
+    }
+
+    // Detects a named catalog material so results can be locked to it — checks "kraft paper" before plain "paper" so the more specific one wins.
+    protected function detectMaterialHint(string $msg): ?string
+    {
+        $msg = strtolower($msg);
+
+        if (str_contains($msg, 'bagasse')) {
+            return 'bagasse';
+        }
+        if (str_contains($msg, 'corn starch') || str_contains($msg, 'cornstarch')) {
+            return 'corn starch';
+        }
+        if (str_contains($msg, 'kraft paper')) {
+            return 'kraft paper';
+        }
+        if (preg_match('/\bpla\b/i', $msg)) {
+            return 'pla';
+        }
+        if (str_contains($msg, 'molded pulp') || str_contains($msg, 'moulded pulp')) {
+            return 'molded pulp';
+        }
+        if (str_contains($msg, 'wood')) {
+            return 'wood';
+        }
+        if (str_contains($msg, 'paper')) {
+            return 'paper';
         }
 
         return null;
