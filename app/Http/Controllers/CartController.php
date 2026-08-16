@@ -14,14 +14,47 @@ class CartController extends Controller
 {
     public function __construct(protected CartService $cartService) {}
 
-    // Same East Malaysia state list the chat AI states to customers (RuleResponder) — kept in sync
-    // so checkout actually charges what the AI promises instead of a flat rate regardless of region.
+    // Extracts a 5-digit Malaysian postcode from the address, if present.
+    protected function extractPostcode(?string $address): ?string
+    {
+        if ($address === null) {
+            return null;
+        }
+
+        return preg_match('/\b(\d{5})\b/', $address, $m) ? $m[1] : null;
+    }
+
+    // East Malaysia postcode prefixes: Labuan 87xxx, Sabah 88xxx-91xxx, Sarawak 93xxx-98xxx.
+    protected function isEastMalaysiaPostcode(string $postcode): bool
+    {
+        $prefix = (int) substr($postcode, 0, 2);
+
+        return ($prefix >= 87 && $prefix <= 91) || ($prefix >= 93 && $prefix <= 98);
+    }
+
+    // Prefers the postcode (structured, reliable) over the state-name keyword match (free text, easy
+    // to omit) — falls back to the keyword match only when no postcode could be found at all. Keeps
+    // the same East Malaysia definition the chat AI states to customers (RuleResponder), so checkout
+    // actually charges what the AI promises instead of a flat rate regardless of region.
     protected function deliveryChargeFor(?string $address): float
     {
-        $isEastMalaysia = $address !== null
-            && preg_match('/\b(sabah|sarawak|labuan)\b/i', $address);
+        $postcode = $this->extractPostcode($address);
+
+        $isEastMalaysia = $postcode !== null
+            ? $this->isEastMalaysiaPostcode($postcode)
+            : ($address !== null && (bool) preg_match('/\b(sabah|sarawak|labuan)\b/i', $address));
 
         return $isEastMalaysia ? 20.00 : 10.00;
+    }
+
+    // True if the address contains enough information (a postcode, or a named state/territory) to
+    // reliably determine the delivery region — gates checkout the same way hasCompleteProfile() does,
+    // so a vague address (e.g. no postcode, no state name) doesn't silently default to the wrong,
+    // cheaper delivery fee instead of asking the customer to be more specific.
+    protected function hasDeterminableRegion(?string $address): bool
+    {
+        return $this->extractPostcode($address) !== null
+            || ($address !== null && (bool) preg_match('/\b(sabah|sarawak|labuan)\b/i', $address));
     }
 
     // Display the authenticated user's cart data.
@@ -125,6 +158,13 @@ class CartController extends Controller
                 ->with('error', 'Please complete your delivery address and phone number before checking out.');
         }
 
+        if (!$this->hasDeterminableRegion($user->home_address)) {
+            session(['post_profile_redirect' => route('checkout.review')]);
+
+            return redirect()->route('profile.edit')
+                ->with('error', 'Please include your postcode in your delivery address so we can calculate the correct delivery fee.');
+        }
+
         $cartItems = CartItem::where('user_id', $user->id)
             ->with('product')
             ->get();
@@ -209,6 +249,13 @@ class CartController extends Controller
 
             return redirect()->route('profile.edit')
                 ->with('error', 'Please complete your delivery address and phone number before checking out.');
+        }
+
+        if (!$this->hasDeterminableRegion($user->home_address)) {
+            session(['post_profile_redirect' => route('checkout.review')]);
+
+            return redirect()->route('profile.edit')
+                ->with('error', 'Please include your postcode in your delivery address so we can calculate the correct delivery fee.');
         }
 
         $cartItems = CartItem::where('user_id', $user->id)->with('product')->get();
