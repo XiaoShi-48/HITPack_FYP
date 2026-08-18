@@ -29,6 +29,7 @@ class ProductManagerController extends Controller
 
     public function store(Request $request)
     {
+        // 1. Validate submitted product fields.
         $validated = $request->validate([
             'name' => 'required|string|max:255',
             'category' => 'required|string',
@@ -39,6 +40,7 @@ class ProductManagerController extends Controller
             'image' => 'nullable|image|max:2048',
         ]);
 
+        // 2. Map category to its code prefix.
         $categoryPrefixes = [
             'Cups' => 'CUP',
             'Containers' => 'CTR',
@@ -46,28 +48,27 @@ class ProductManagerController extends Controller
             'Carry Bags' => 'CB',
             'Trays' => 'TR'
         ];
-
         $prefix = $categoryPrefixes[$validated['category']] ?? 'PRD';
 
-        // Scoped to this category's own prefix, and based on the highest existing suffix
-        // rather than a raw row count — a global count numbered every new product off the
-        // total catalog size instead of its own category, and a count also breaks once any
-        // product in the category has ever been deleted (the next code could collide with
-        // one that still exists).
+        // 3. Find the highest existing suffix for this prefix, not a row count,
+        // so a deleted product can't cause the next code to collide.
         $lastNumber = Product::where('code', 'like', "HIT-{$prefix}-%")
             ->get()
             ->map(fn ($p) => (int) substr($p->code, strrpos($p->code, '-') + 1))
             ->max() ?? 0;
 
+        // 4. Generate the next sequential code, e.g. HIT-CUP-004.
         $code = 'HIT-' . $prefix . '-' . str_pad($lastNumber + 1, 3, '0', STR_PAD_LEFT);
         $validated['code'] = $code;
 
+        // 5. Upload image to Supabase Storage if provided.
         if ($request->hasFile('image')) {
             $filename = "{$code}." . $request->file('image')->getClientOriginalExtension();
             Storage::disk('supabase')->put($filename, file_get_contents($request->file('image')));
             $validated['image'] = "https://cmhttwvlswgwfzmfsonp.supabase.co/storage/v1/object/public/products/{$filename}";
         }
 
+        // 6. Generate slug and create the product.
         $validated['slug'] = Str::slug($validated['name']);
         Product::create($validated);
 
