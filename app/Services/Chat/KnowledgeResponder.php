@@ -71,6 +71,19 @@ class KnowledgeResponder
             return false;
         }
 
+        // Same idea, non-English browsing/purchase-intent phrasing — the English-only check above missed
+        // Chinese "有...吗" / "有没有" (do you have) and "推荐" (recommend), and Malay "cadang(kan)"
+        // (recommend) / "produk" (products). Found this session that a direct request like "有包装盒吗"
+        // (do you have packaging boxes) fell through to the generic-question check below (it matches the
+        // Chinese question word "吗") and got a false "not found" answer from Tavily instead of an actual
+        // product search, even though HITPack does sell that category.
+        if (
+            preg_match('/\b(cadang(?:kan)?|produk|nak\s+beli|hendak\s+beli|ada\s+jual)\b/iu', $msg)
+            || preg_match('/有没有|有.{0,6}吗|推荐|产品|商品/u', $msg)
+        ) {
+            return false;
+        }
+
         if (preg_match('/\b([A-Z]{2,}-[A-Z0-9]+-\d+)\b/i', $msg)) {
             return false; // a specific product code belongs to the product-lookup path, not knowledge
         }
