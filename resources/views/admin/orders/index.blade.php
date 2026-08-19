@@ -1,0 +1,69 @@
+@extends('layouts.admin')
+
+@section('content')
+
+<div class="products-page-flex">
+
+<div class="card-header">
+    <div class="count">{{ $orders->count() }} Orders</div>
+</div>
+
+@if(session('success'))
+    <div class="alert alert-success" style="margin:15px;padding:10px;border-radius:4px;background:#d1e7dd;color:#0f5132;">
+        {{ session('success') }}
+    </div>
+@endif
+
+<div class="table-card products-table-scroll">
+    <table class="filament-style-table">
+        <thead>
+            <tr>
+                <th>Order</th>
+                <th>Customer</th>
+                <th>Date</th>
+                <th>Items</th>
+                <th>Total</th>
+                <th>Status</th>
+            </tr>
+        </thead>
+        <tbody>
+        @forelse($orders as $order)
+            <tr>
+                <td>#{{ sprintf('HITPACK-%06d', $order->id) }}</td>
+                <td>
+                    <div>{{ $order->user->name ?? 'Deleted user' }}</div>
+                    <div class="product-code">{{ $order->user->email ?? '—' }}</div>
+                </td>
+                <td>{{ $order->created_at->format('d M Y, h:i A') }}</td>
+                <td>
+                    @foreach($order->items as $line)
+                        <div class="small">{{ $line->product->name ?? 'Deleted product' }} &times; {{ $line->quantity }}</div>
+                    @endforeach
+                </td>
+                <td>RM {{ number_format($order->total, 2) }}</td>
+                <td>
+                    <form action="{{ route('admin.orders.updateStatus', $order->id) }}" method="POST">
+                        @csrf
+                        @method('PUT')
+                        <select name="status" class="form-input" onchange="this.form.submit()">
+                            @foreach($statuses as $status)
+                                <option value="{{ $status }}" {{ $order->status === $status ? 'selected' : '' }}>
+                                    {{ ucfirst($status) }}
+                                </option>
+                            @endforeach
+                        </select>
+                    </form>
+                </td>
+            </tr>
+        @empty
+            <tr>
+                <td colspan="6" class="text-center text-muted" style="padding:30px;">No orders placed yet.</td>
+            </tr>
+        @endforelse
+        </tbody>
+    </table>
+</div>
+
+</div>
+
+@endsection

@@ -7,6 +7,7 @@ use App\Http\Controllers\ProductController;
 use App\Http\Controllers\Admin\ProductManagerController;
 use App\Http\Controllers\Admin\DashboardController;
 use App\Http\Controllers\Admin\SettingController;
+use App\Http\Controllers\Admin\OrderManagerController;
 use App\Http\Controllers\CartController;
 use App\Http\Controllers\ChatController;
 use App\Http\Controllers\OrderController;
@@ -67,6 +68,12 @@ Route::prefix('admin')->name('admin.')->group(function () {
 
         // PRODUCTS
         Route::resource('products', ProductManagerController::class);
+
+        // ORDERS
+        Route::get('/orders', [OrderManagerController::class, 'index'])
+            ->name('orders.index');
+        Route::put('/orders/{order}/status', [OrderManagerController::class, 'updateStatus'])
+            ->name('orders.updateStatus');
 
         // SETTINGS
         Route::get('/settings', [SettingController::class, 'edit'])
