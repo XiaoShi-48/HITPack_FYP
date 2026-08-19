@@ -43,8 +43,8 @@
                     <li class="nav-item"><a class="nav-link" href="{{ route('cart.index') }}">Cart</a></li>
                 @endauth
 
-                <li class="nav-item"><a class="nav-link" href="#">About</a></li>
-                <li class="nav-item"><a class="nav-link" href="#">Sustainability</a></li>
+                <li class="nav-item"><a class="nav-link" href="{{ route('about') }}">About</a></li>
+                <li class="nav-item"><a class="nav-link" href="{{ route('sustainability') }}">Sustainability</a></li>
                 
                 <!--CONDITION 1: VISITOR IS A GUEST-->
                 @guest
@@ -138,15 +138,13 @@
 
                 <div class="col-lg-2 col-md-3 col-6">
                     <div class="footer-heading">Company</div>
-                    <a href="#" class="footer-link">About Us</a>
-                    <a href="#" class="footer-link">Sustainability</a>
+                    <a href="{{ route('about') }}" class="footer-link">About Us</a>
+                    <a href="{{ route('sustainability') }}" class="footer-link">Sustainability</a>
                 </div>
 
                 <div class="col-lg-2 col-md-3 col-6">
                     <div class="footer-heading">Support</div>
-                    <a href="#" class="footer-link">Contact</a>
-                    <a href="#" class="footer-link">FAQ</a>
-                    <a href="#" class="footer-link">Shipping</a>
+                    <a href="{{ route('shipping') }}" class="footer-link">Shipping</a>
                 </div>
 
             </div>
