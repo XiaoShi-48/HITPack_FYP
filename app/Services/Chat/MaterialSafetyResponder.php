@@ -49,7 +49,11 @@ class MaterialSafetyResponder
     // Bypasses Tavily/LLM entirely — the web-search + LLM-judgment steps downstream were found unreliable even when properly grounded, so a hardcoded answer is more consistent.
     public function respondMicrowave(string $message, string $msg, string $lang, array $contextProducts): ?array
     {
-        if (!preg_match('/\bmicrowave\b/i', $message)) {
+        // Malaysian Malay speech commonly borrows the English word "microwave" as-is, so no separate
+        // Malay keyword is needed — but Chinese has its own term ("微波"/"微波炉"), and without it this
+        // check silently missed every Chinese microwave question, letting it fall through to the general
+        // LLM reply, which hallucinated a claim contradicting the actual (correct) hardcoded fact below.
+        if (!preg_match('/\bmicrowave\b/i', $message) && !str_contains($message, '微波')) {
             return null;
         }
 
@@ -78,10 +82,30 @@ class MaterialSafetyResponder
         $materials = [];
 
         if ($includeKeywordScan) {
-            foreach (['bagasse', 'corn starch', 'kraft paper', 'pla', 'wood', 'molded pulp', 'paper'] as $candidate) {
-                if (str_contains($msg, $candidate) || ($candidate === 'pla' && preg_match('/\bpla\b/i', $msg))) {
-                    $materials[] = $candidate === 'pla' ? 'PLA' : $candidate;
+            // Chinese/Malay names for the same materials — the terms match what's already used in the
+            // hardcoded fact translations below. A compound term like 牛皮纸/"kraft paper" also contains
+            // 纸/"paper" as a substring, so both can match — same pre-existing behavior as the English-only
+            // version had for "kraft paper", just carried over rather than newly introduced here.
+            $materialKeywords = [
+                'bagasse' => ['bagasse', '蔗渣'],
+                'corn starch' => ['corn starch', 'cornstarch', 'kanji jagung', '玉米淀粉'],
+                'kraft paper' => ['kraft paper', 'kertas kraf', '牛皮纸'],
+                'wood' => ['wood', 'wooden', 'kayu', '木'],
+                'molded pulp' => ['molded pulp', 'moulded pulp', 'pulpa acuan', '模压纸浆'],
+                'paper' => ['paper', 'kertas', '纸'],
+            ];
+
+            foreach ($materialKeywords as $material => $keywords) {
+                foreach ($keywords as $keyword) {
+                    if (str_contains($msg, $keyword)) {
+                        $materials[] = $material;
+                        break;
+                    }
                 }
+            }
+
+            if (preg_match('/\bpla\b/i', $msg)) {
+                $materials[] = 'PLA';
             }
         }
 
