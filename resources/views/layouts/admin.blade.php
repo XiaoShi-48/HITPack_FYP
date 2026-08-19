@@ -37,6 +37,11 @@
                     <i class="bi bi-box-seam"></i> Products
                 </a>
 
+                <a href="{{ route('admin.orders.index') }}"
+                   class="{{ request()->routeIs('admin.orders.*') ? 'active' : '' }}">
+                    <i class="bi bi-receipt"></i> Orders
+                </a>
+
                 <a href="{{ route('admin.settings.edit') }}"
                     class="{{ request()->routeIs('admin.settings.*') ? 'active' : '' }}">
                     <i class="bi bi-gear"></i> Settings
