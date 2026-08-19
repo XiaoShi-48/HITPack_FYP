@@ -425,7 +425,10 @@ class OpenRouterService
         }
 
         // Split across categories when 2+ were named, since ProductRecommender only searches ONE category per call — using just categories[0] would silently drop every other named category. Capped to 2 per category to avoid flooding the reply with cards.
-        $requestedCategories = (array) ($extractedFilters['categories'] ?? []);
+        // Deduplicated — the LLM's extracted categories array has been observed to repeat the same category
+        // twice, which without this would run that category's search twice and append the same product
+        // pair to the reply twice (e.g. Carry Bags showing up as two identical cards back to back).
+        $requestedCategories = array_values(array_unique((array) ($extractedFilters['categories'] ?? [])));
 
         // Whether the current size filter was actually established for Cups — checked against history directly rather than trusting this turn's category list, since the LLM doesn't reliably re-list every category every turn. Scans EVERY assistant turn, since the cup-size question is often 2+ turns back.
         $sizeWasForCups = false;
