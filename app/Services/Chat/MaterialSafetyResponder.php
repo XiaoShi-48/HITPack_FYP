@@ -53,7 +53,7 @@ class MaterialSafetyResponder
             return null;
         }
 
-        $materials = $this->resolveMaterials($message, $msg, $contextProducts, includeKeywordScan: false);
+        $materials = $this->resolveMaterials($message, $msg, $contextProducts);
 
         $facts = array_values(array_filter(array_map(
             fn ($m) => $this->materialMicrowaveFact($m, $lang),
@@ -70,23 +70,25 @@ class MaterialSafetyResponder
         ];
     }
 
-    // Shared material-resolution order: context product's material -> keyword scan (composting only) -> category default.
+    // Shared material-resolution order: keyword scan (an explicit material named in THIS message) -> context product's material -> category default.
+    // Keyword scan goes first — if the customer names a material directly ("a bagasse container"), that's a stronger
+    // signal than whatever product happens to still be in context from an earlier, unrelated turn.
     protected function resolveMaterials(string $message, string $msg, array $contextProducts, bool $includeKeywordScan = true): array
     {
         $materials = [];
 
-        if (!empty($contextProducts[0]['name'])) {
-            $contextMaterial = $this->extractMaterialFromName($contextProducts[0]['name']);
-            if ($contextMaterial !== null) {
-                $materials[] = $contextMaterial;
-            }
-        }
-
-        if (empty($materials) && $includeKeywordScan) {
+        if ($includeKeywordScan) {
             foreach (['bagasse', 'corn starch', 'kraft paper', 'pla', 'wood', 'molded pulp', 'paper'] as $candidate) {
                 if (str_contains($msg, $candidate) || ($candidate === 'pla' && preg_match('/\bpla\b/i', $msg))) {
                     $materials[] = $candidate === 'pla' ? 'PLA' : $candidate;
                 }
+            }
+        }
+
+        if (empty($materials) && !empty($contextProducts[0]['name'])) {
+            $contextMaterial = $this->extractMaterialFromName($contextProducts[0]['name']);
+            if ($contextMaterial !== null) {
+                $materials[] = $contextMaterial;
             }
         }
 
