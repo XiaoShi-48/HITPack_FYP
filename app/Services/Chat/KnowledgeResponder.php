@@ -80,6 +80,18 @@ class KnowledgeResponder
             return false;
         }
 
+        // Same idea, non-English ownership/possessive phrasing — the English-only check above missed Malay
+        // "kedai kopi saya" (my coffee shop, no explicit ownership verb, just a possessive noun phrase) and
+        // Chinese equivalents. Found this session that this exact pattern, combined with a common Malay
+        // question word like "apa"/"boleh", fell through to the generic question check below and got
+        // answered by a live web search grounded on an unrelated page instead of the business-scenario flow.
+        if (
+            preg_match('/\b(saya\s+(?:ada|jual|memiliki|uruskan)|kedai\s+(?:\w+\s+)?saya|gerai\s+(?:\w+\s+)?saya|stor\s+(?:\w+\s+)?saya|perniagaan\s+saya|untuk\s+kedai\s+saya)\b/iu', $msg)
+            || preg_match('/我(?:开|卖|经营)|我的(?:.{0,6}?)(?:店|摊|生意)/u', $msg)
+        ) {
+            return false;
+        }
+
         // "I don't know, what do you have?" is answering an open product clarification (size, capacity,
         // etc.) by asking to see the available options — not a genuine educational question — even
         // though it contains "what", which would otherwise match the generic trigger below. Found this

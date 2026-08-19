@@ -325,7 +325,7 @@ class ProductRecommender
             'minuman' => 'Cups', 'air' => 'Cups', '杯' => 'Cups', '饮料' => 'Cups',
             'box' => 'Containers', 'kotak' => 'Containers', 'lunch' => 'Containers',
             'bekas' => 'Containers', 'bungkusan' => 'Containers', 'bowl' => 'Containers',
-            'mangkuk' => 'Containers', 'container' => 'Containers', '盒' => 'Containers', '餐盒' => 'Containers', '碗' => 'Containers',
+            'mangkuk' => 'Containers', 'container' => 'Containers', '盒' => 'Containers', '餐盒' => 'Containers', '碗' => 'Containers', '容器' => 'Containers',
             'tray' => 'Trays', 'dulang' => 'Trays', '托盘' => 'Trays', '餐盘' => 'Trays',
             'bag' => 'Carry Bags', 'beg' => 'Carry Bags', '袋' => 'Carry Bags',
             'fork' => 'Utensils', 'spoon' => 'Utensils', 'sudu' => 'Utensils', 'garpu' => 'Utensils',
