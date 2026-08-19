@@ -16,6 +16,18 @@ use App\Http\Controllers\AccountController;
 Route::get('/', [HomeController::class, 'index'])->name('home');
 Route::redirect('/homepage', '/')->name('homepage');
 
+Route::get('/about', function () {
+    return view('about');
+})->name('about');
+
+Route::get('/sustainability', function () {
+    return view('sustainability');
+})->name('sustainability');
+
+Route::get('/shipping', function () {
+    return view('shipping');
+})->name('shipping');
+
 Route::resource('product', ProductController::class)
     ->only(['index', 'show']);
 
