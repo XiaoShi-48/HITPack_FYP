@@ -57,18 +57,15 @@ const chatInput    = document.getElementById('chatInput');
 const chatSend     = document.getElementById('chatSend');
 
 const SESSION_KEY = 'hitpack_chat_session_id';
-const OPEN_KEY = 'hitpack_chat_open';
 
 let isOpen      = false;
 let isLoading   = false;
 let historyLoaded = false;
 
-// Opens the chat window, remembers it's open for the next page load,
-// and loads the conversation history if it hasn't been loaded yet.
+// Opens the chat window and loads the conversation history if it hasn't been loaded yet.
 async function openChat() {
     isOpen = true;
     chatWindow.classList.add('open');
-    localStorage.setItem(OPEN_KEY, '1');
     chatInput.focus();
     if (!historyLoaded) {
         await loadHistory();
@@ -76,12 +73,10 @@ async function openChat() {
     }
 }
 
-// Hides the chat window and remembers it's closed
-// so it stays closed on the next page load.
+// Hides the chat window.
 function closeChatWidget() {
     isOpen = false;
     chatWindow.classList.remove('open');
-    localStorage.setItem(OPEN_KEY, '0');
 }
 
 // Returns this browser's chat session ID
@@ -177,11 +172,10 @@ async function checkPendingCartAction() {
     );
 }
 
-// Runs once when the page loads, to reopen the chat window if it was open before this page navigation.
+// Runs once when the page loads. The chat stays closed by default —
+// checkPendingCartAction() is the only thing allowed to auto-open it,
+// to resume an add-to-cart action after a login redirect.
 (async () => {
-    if (localStorage.getItem(OPEN_KEY) === '1') {
-        await openChat();
-    }
     await checkPendingCartAction();
 })();
 
