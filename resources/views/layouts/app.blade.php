@@ -129,11 +129,11 @@
 
                 <div class="col-lg-2 col-md-3 col-6">
                     <div class="footer-heading">Products</div>
-                    <a href="#" class="footer-link">Cups</a>
-                    <a href="#" class="footer-link">Containers</a>
-                    <a href="#" class="footer-link">Utensils</a>
-                    <a href="#" class="footer-link">Carry Bags</a>
-                    <a href="#" class="footer-link">Trays</a>
+                    <a href="{{ route('product.index', ['category' => 'Cups']) }}" class="footer-link">Cups</a>
+                    <a href="{{ route('product.index', ['category' => 'Containers']) }}" class="footer-link">Containers</a>
+                    <a href="{{ route('product.index', ['category' => 'Utensils']) }}" class="footer-link">Utensils</a>
+                    <a href="{{ route('product.index', ['category' => 'Carry Bags']) }}" class="footer-link">Carry Bags</a>
+                    <a href="{{ route('product.index', ['category' => 'Trays']) }}" class="footer-link">Trays</a>
                 </div>
 
                 <div class="col-lg-2 col-md-3 col-6">
