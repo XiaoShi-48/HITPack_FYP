@@ -313,23 +313,6 @@ class OpenRouterService
                 ? (array) $intentData['business_categories']
                 : ['Carry Bags'];
 
-            $categories = implode(', ', $businessCategories);
-            $followUp = $intentData['business_follow_up'] ?? '';
-
-            // Safety net for IntentExtractor's "ask about all named items" prompt instruction, which the model only follows ~2/3 of the time — append a question for any item its own reply missed.
-            $businessItems = array_values(array_filter((array) ($intentData['business_items'] ?? [])));
-            if (count($businessItems) >= 2) {
-                foreach ($businessItems as $item) {
-                    if (stripos($followUp, $item) === false) {
-                        $followUp = trim($followUp . ' ' . match ($lang) {
-                            'ms' => "Dan apakah pembungkusan yang anda perlukan untuk {$item}?",
-                            'zh' => "另外，{$item}需要什么包装？",
-                            default => "And what packaging do you need for the {$item}?",
-                        });
-                    }
-                }
-            }
-
             // Don't repeat "we'd typically recommend: X" on every follow-up turn of the same scenario — checks ANY earlier assistant turn, not just the last one, to avoid flip-flopping on/off every other turn.
             $alreadyIntroducedScenario = collect($history)
                 ->where('role', 'assistant')
@@ -338,19 +321,50 @@ class OpenRouterService
                     $turn['content'] ?? ''
                 ));
 
-            $text = $alreadyIntroducedScenario
-                ? $followUp
-                : match ($lang) {
+            // Ask the business follow-up ONLY on the turn that introduces the scenario. IntentExtractor
+            // keeps returning is_business_scenario: true (and a freshly worded business_follow_up) on
+            // every later turn too, since the conversation still reads as a business description — without
+            // this gate that regenerates a "new" clarifying question forever, sometimes re-asking something
+            // the customer already answered (e.g. asking cold-drink type again after they already said
+            // "cold drinks"). Once introduced, treat the customer's next reply as the answer and fall
+            // through to a real product search instead of asking again.
+            if (!$alreadyIntroducedScenario) {
+                $categories = implode(', ', $businessCategories);
+                $followUp = $intentData['business_follow_up'] ?? '';
+
+                // Safety net for IntentExtractor's "ask about all named items" prompt instruction, which the model only follows ~2/3 of the time — append a question for any item its own reply missed.
+                $businessItems = array_values(array_filter((array) ($intentData['business_items'] ?? [])));
+                if (count($businessItems) >= 2) {
+                    foreach ($businessItems as $item) {
+                        if (stripos($followUp, $item) === false) {
+                            $followUp = trim($followUp . ' ' . match ($lang) {
+                                'ms' => "Dan apakah pembungkusan yang anda perlukan untuk {$item}?",
+                                'zh' => "另外，{$item}需要什么包装？",
+                                default => "And what packaging do you need for the {$item}?",
+                            });
+                        }
+                    }
+                }
+
+                $text = match ($lang) {
                     'ms' => "Bagus! Untuk perniagaan ini, kami biasanya cadangkan: {$categories}.\n\n{$followUp}",
                     'zh' => "很好！对于这类业务，我们通常建议：{$categories}。\n\n{$followUp}",
                     default => "Great! For this kind of business, we'd typically recommend: {$categories}.\n\n{$followUp}",
                 };
 
-            return [
-                'reply' => trim($text),
-                'products' => [],
-                'business_categories' => $businessCategories,
-            ];
+                return [
+                    'reply' => trim($text),
+                    'products' => [],
+                    'business_categories' => $businessCategories,
+                ];
+            }
+
+            // Scenario already introduced — IntentExtractor was told to leave categories/search_term null
+            // while is_business_scenario is true, so backfill the categories established on the intro turn
+            // (size_oz/size_ml/search_term etc. from THIS message still come through normally below).
+            if (empty($intentData['categories'])) {
+                $intentData['categories'] = $businessCategories;
+            }
         }
 
         // Same fresh-browse-request rule as above — don't inherit a stale price/size filter.
