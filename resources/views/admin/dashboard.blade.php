@@ -10,6 +10,7 @@
 </div>
 
 {{-- KPI ROW (Fully aligned with UC09 Requirements) --}}
+<p class="muted" style="margin: -0.5rem 0 0.75rem; font-size: 0.8rem;">Orders, revenue, and quantity are all-time totals since launch; stock levels reflect current inventory.</p>
 <div class="stats-row">
     <div class="kpi-card">
         <div class="kpi-label">Total Orders</div>

@@ -8,6 +8,7 @@ use App\Http\Controllers\Admin\ProductManagerController;
 use App\Http\Controllers\Admin\DashboardController;
 use App\Http\Controllers\Admin\SettingController;
 use App\Http\Controllers\Admin\OrderManagerController;
+use App\Http\Controllers\Admin\ForecastController;
 use App\Http\Controllers\CartController;
 use App\Http\Controllers\ChatController;
 use App\Http\Controllers\OrderController;
@@ -74,6 +75,10 @@ Route::prefix('admin')->name('admin.')->group(function () {
             ->name('orders.index');
         Route::put('/orders/{order}/status', [OrderManagerController::class, 'updateStatus'])
             ->name('orders.updateStatus');
+
+        // FORECAST
+        Route::get('/forecast', [ForecastController::class, 'index'])
+            ->name('forecast.index');
 
         // SETTINGS
         Route::get('/settings', [SettingController::class, 'edit'])

@@ -102,3 +102,39 @@ This isn't a cherry-picked example — it's the actual regression case documente
 2. Reuse the existing `IntentExtractor` LLM call to also classify language — no extra API call needed, but inherits that call's own free-tier timeout risk.
 
 ---
+
+## Q: Your logbook shows you did the Admin Dashboard and AI recommendation feature before the Consumer frontend, but your WBS lists Consumer frontend (3.2.2) before Company Side (3.2.3) — why the mismatch?
+
+> "The WBS numbering represents a decomposition of what work belongs to each iteration, not the order it must be executed in. Under RAD methodology, tasks within a single iteration are not meant to be strictly sequential — they can be worked on in parallel or in whichever order fits the iteration's priorities, as long as all tasks are completed and validated together at the iteration's feedback checkpoint. The actual execution order and dates are captured in the Gantt chart, not the WBS numbering — the WBS is a checklist of scope, the Gantt chart is the real timeline."
+
+**Why this answer holds up:** it doesn't try to claim the logbook and WBS order match when they don't — it explains *why* a WBS's listed order isn't meant to constrain execution sequence in an iterative methodology, and correctly points to the Gantt chart (not the WBS) as the artifact that's supposed to reflect real chronology.
+
+---
+
+## Q: Your Sales Forecast feature isn't using machine learning — what's the difference between that and what you have now?
+
+**One-line answer to memorize:** *"What I have is a naive statistical baseline — repeat the last observed value; ML would learn patterns from historical data instead, but that requires far more real order history than the platform has accumulated so far."*
+
+> "What I've implemented is a naive forecasting method — it looks at which product or category sold the most in the most recent period and predicts that the same one will lead again next period. There's no learning involved; it's a fixed rule, not a model. Machine learning, by contrast, would fit a statistical model to a large volume of historical data to learn actual patterns — trends, seasonality, correlations with price or promotions — and use those learned patterns to predict, rather than just repeating the last observation. The reason I didn't use ML here is data volume: the platform currently has around a dozen real orders, all from my own testing during development. That's nowhere near enough to train any model reliably — ML on that little data would produce predictions that look sophisticated but are actually less trustworthy than the simple naive baseline, since the model would essentially be memorizing noise rather than learning a real pattern."
+
+**Tradeoff table, if asked to compare:**
+
+| | Current (naive method) | ML-trained model |
+|---|---|---|
+| Logic | Most recent period's top performer repeats | Learns patterns from historical data (trend, seasonality, etc.) |
+| Data required | Works with minimal or even zero history | Needs a substantial volume of real historical data to train reliably |
+| Validation | None needed — it's a fixed rule | Requires a train/test split and accuracy metrics before trusting it |
+| Risk with current data volume (~12 orders) | Transparent about being a simple heuristic | Would overfit to noise and produce falsely confident predictions |
+| Best fit | A new platform still accumulating order history | An established platform with months/years of real demand data |
+
+**How the real vs. synthetic data is actually handled, if asked for implementation detail:**
+
+> "The product catalog is entirely real, pulled from the live Supabase database. Order volume for past months is synthetic, since there isn't enough real history to show a meaningful trend on its own. But the current month adds real cartons sold today on top of that synthetic baseline — so a genuine purchase placed right now visibly moves the prediction and the trend percentage. I verified this live: buying 5 cartons of a specific product took its forecasted figure from 25 to exactly 30, and moved it to the top of the predicted best-seller list, with the trend percentage recalculating correctly against the prior month."
+
+**If pushed further** ("so would you ever add real ML?"):
+
+> "Yes — the architecture is already set up for it. The real-purchase tracking is exactly the data pipeline an ML model would train on, and it's cleanly separated from the prediction step itself, so swapping the naive rule for a trained model later wouldn't require rebuilding how data flows in. It would need three things first: months of accumulated real order history, removing the synthetic baseline entirely so the model isn't trained on partly-fake data, and picking a method sized to the actual data volume — for a small business like this, even a simple moving average or exponential smoothing model might outperform a complex ML model trained on too little data."
+
+**Why this answer holds up:** it doesn't pretend the naive method is more sophisticated than it is, but it reframes the choice as a deliberate, data-driven engineering decision rather than a shortcut — and it has a real, live-verified demonstration (the 25→30 carton test) to back up the claim that the system is genuinely responsive to real data, not purely cosmetic.
+
+---
