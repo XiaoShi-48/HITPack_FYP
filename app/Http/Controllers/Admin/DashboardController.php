@@ -45,7 +45,7 @@ class DashboardController extends Controller
             'productsCount' => $productsCount,
             'categoryCount' => $categoryCount,
             'lowStockCount' => $lowStockCount,
-            
+
             //Sales metrics
             'totalRevenue'  => $totalRevenue,
             'totalOrders'   => $totalOrders,

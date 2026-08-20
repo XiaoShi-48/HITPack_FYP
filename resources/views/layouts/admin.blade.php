@@ -42,6 +42,11 @@
                     <i class="bi bi-receipt"></i> Orders
                 </a>
 
+                <a href="{{ route('admin.forecast.index') }}"
+                   class="{{ request()->routeIs('admin.forecast.*') ? 'active' : '' }}">
+                    <i class="bi bi-graph-up-arrow"></i> Forecast
+                </a>
+
                 <a href="{{ route('admin.settings.edit') }}"
                     class="{{ request()->routeIs('admin.settings.*') ? 'active' : '' }}">
                     <i class="bi bi-gear"></i> Settings
