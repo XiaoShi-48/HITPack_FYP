@@ -38,6 +38,12 @@
     </div>
 @endif
 
+@if(session('error'))
+    <div class="alert alert-danger" style="margin:15px;padding:10px;border-radius:4px;background:#fde8e8;color:#c0392b;">
+        {{ session('error') }}
+    </div>
+@endif
+
 <div class="table-card products-table-scroll">
     <table class="filament-style-table">
         <thead>
@@ -66,17 +72,23 @@
                 </td>
                 <td>RM {{ number_format($order->total, 2) }}</td>
                 <td>
-                    <form action="{{ route('admin.orders.updateStatus', $order->id) }}" method="POST">
-                        @csrf
-                        @method('PUT')
-                        <select name="status" class="form-input" onchange="this.form.submit()">
-                            @foreach($statuses as $status)
-                                <option value="{{ $status }}" {{ $order->status === $status ? 'selected' : '' }}>
-                                    {{ ucfirst($status) }}
-                                </option>
-                            @endforeach
-                        </select>
-                    </form>
+                    @if(empty($allowedTransitions[$order->status]))
+                        {{-- Terminal status — fulfillment is done, nothing left to transition to --}}
+                        <span class="badge" style="{{ $order->status === 'completed' ? 'background:#d1e7dd;color:#0f5132;' : 'background:#fde8e8;color:#c0392b;' }}">
+                            {{ ucfirst($order->status) }}
+                        </span>
+                    @else
+                        <form action="{{ route('admin.orders.updateStatus', $order->id) }}" method="POST">
+                            @csrf
+                            @method('PUT')
+                            <select name="status" class="form-input" onchange="this.form.submit()">
+                                <option value="{{ $order->status }}" selected>{{ ucfirst($order->status) }}</option>
+                                @foreach($allowedTransitions[$order->status] as $next)
+                                    <option value="{{ $next }}">{{ ucfirst($next) }}</option>
+                                @endforeach
+                            </select>
+                        </form>
+                    @endif
                 </td>
             </tr>
         @empty
