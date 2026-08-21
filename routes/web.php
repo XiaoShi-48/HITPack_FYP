@@ -62,7 +62,7 @@ Route::prefix('admin')->name('admin.')->group(function () {
 
     Route::post('/login', [AuthController::class, 'adminLogin'])->name('login.submit');
 
-    Route::middleware(['auth', 'admin'])->group(function () {
+    Route::middleware(['auth:admin', 'admin'])->group(function () {
 
         Route::get('/dashboard', [DashboardController::class, 'index'])
             ->name('dashboard');

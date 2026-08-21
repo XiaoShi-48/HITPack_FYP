@@ -42,6 +42,14 @@ return [
             'driver' => 'session',
             'provider' => 'users',
         ],
+
+        // Separate guard so an admin and a consumer can be logged in independently at the same
+        // time, even in the same browser session — each guard tracks its own user under its own
+        // session key, rather than one login silently overwriting the other.
+        'admin' => [
+            'driver' => 'session',
+            'provider' => 'users',
+        ],
     ],
 
     /*
