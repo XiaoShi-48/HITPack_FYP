@@ -22,7 +22,10 @@ class ForecastController extends Controller
 
         $months = $this->recentMonths();
         $latestMonth = end($months);
-        $products = Product::query()->select('id', 'name', 'category')->get();
+        // Explicit order matters here — without it, Postgres doesn't guarantee the same row order
+        // across repeated queries, which would shift which mt_rand() draw lands on which product
+        // even with an identical date-based seed, breaking the "stable within a day" guarantee.
+        $products = Product::query()->select('id', 'name', 'category')->orderBy('id')->get();
 
         if ($products->isEmpty()) {
             return view('admin.forecast', [
