@@ -6,6 +6,30 @@
 
 <div class="card-header">
     <div class="count">{{ $orders->count() }} Orders</div>
+
+    <form action="{{ route('admin.orders.index') }}" method="GET" style="display:flex; gap:8px; align-items:center;">
+        <select name="month" class="form-input" style="width:auto;" onchange="this.form.submit()">
+            <option value="">All months</option>
+            @foreach(range(1, 12) as $m)
+                <option value="{{ $m }}" {{ (string) $selectedMonth === (string) $m ? 'selected' : '' }}>
+                    {{ \Carbon\Carbon::create()->month($m)->format('F') }}
+                </option>
+            @endforeach
+        </select>
+
+        <select name="year" class="form-input" style="width:auto;" onchange="this.form.submit()">
+            <option value="">All years</option>
+            @foreach($availableYears as $y)
+                <option value="{{ $y }}" {{ (string) $selectedYear === (string) $y ? 'selected' : '' }}>
+                    {{ $y }}
+                </option>
+            @endforeach
+        </select>
+
+        @if($selectedMonth || $selectedYear)
+            <a href="{{ route('admin.orders.index') }}" class="btn-cancel" style="text-decoration:none; display:inline-block;">Clear</a>
+        @endif
+    </form>
 </div>
 
 @if(session('success'))
