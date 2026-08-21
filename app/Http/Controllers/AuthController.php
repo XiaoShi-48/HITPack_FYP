@@ -52,7 +52,7 @@ class AuthController extends Controller
             ]);
         }
 
-        if (Auth::attempt(
+        if (Auth::guard('web')->attempt(
             $request->only('email', 'password'),
             $request->boolean('remember')
         )) {
@@ -89,12 +89,12 @@ class AuthController extends Controller
             ]);
         }
 
-        if (Auth::attempt($request->only('email', 'password'))) {
+        if (Auth::guard('admin')->attempt($request->only('email', 'password'))) {
 
-            $user = Auth::user();
+            $user = Auth::guard('admin')->user();
 
             if (! $user->isAdmin()) {
-                Auth::logout();
+                Auth::guard('admin')->logout();
                 RateLimiter::hit($key, 180);
 
                 return back()->withErrors([
@@ -163,16 +163,16 @@ class AuthController extends Controller
             : back()->withErrors(['email' => __($status)]);
     }
 
-    // logout
+    // logout — admin and consumer are separate guards sharing one browser session, so this only
+    // logs out the guard the request came from (indicated by the hidden "guard" field on each
+    // logout form), rather than invalidating the whole session, which would silently log out
+    // the other guard too if both happened to be active in the same session.
     public function logout(Request $request)
     {
-        $wasAdmin = Auth::user()?->role === 'admin';
+        $guard = $request->input('guard') === 'admin' ? 'admin' : 'web';
 
-        Auth::logout();
+        Auth::guard($guard)->logout();
 
-        $request->session()->invalidate();
-        $request->session()->regenerateToken();
-
-        return redirect()->route($wasAdmin ? 'admin.login' : 'login');
+        return redirect()->route($guard === 'admin' ? 'admin.login' : 'login');
     }
 }

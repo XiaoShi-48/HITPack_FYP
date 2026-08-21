@@ -10,14 +10,14 @@ class AdminMiddleware
 {
     public function handle(Request $request, Closure $next): Response
     {
-        //if the user is not authenticated, redirect to the admin login page
-        if (!auth()->check()){
+        //if the admin guard is not authenticated, redirect to the admin login page
+        if (!auth('admin')->check()){
             return redirect()->route('admin.login');
 
         }
 
-        //if the user is authenticated but not an admin, abort with a 403 error
-        if (auth()->user()->role !== 'admin') {
+        //if the admin guard is authenticated but not an admin, abort with a 403 error
+        if (auth('admin')->user()->role !== 'admin') {
             abort(403);
         }
 

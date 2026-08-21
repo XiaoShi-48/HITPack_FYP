@@ -103,6 +103,7 @@
                     <!--Hidden Logout Form required for Laravel POST security-->
                     <form id="logout-form" action="{{ route('logout') }}" method="POST" style="display: none;">
                         @csrf
+                        <input type="hidden" name="guard" value="web">
                     </form>
                 @endauth
             </ul>
