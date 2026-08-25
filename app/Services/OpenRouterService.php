@@ -332,7 +332,13 @@ class OpenRouterService
 
         // Intent extraction already fell back to paid — free tier is still likely down, so skip it for the reply too instead of paying the same timeout twice.
         $skipFreeTierForReply = !empty($intentData['_used_paid_fallback']);
-        if (!$isDirectCategoryRequest && !$hasPriceOnlyIntent && !$isMultiCategoryDirectRequest && !$isSizeTierAnswer && !$isBrowseEverythingRequest && $compartmentAskedFor === null && !$hasAskedTooManyClarifications && !empty($intentData['needs_clarification']) && !empty($intentData['clarification_question'])) {
+        // Deliberately excludes is_business_scenario too — IntentExtractor can set both flags at once
+        // for a message like "i run a fried chicken stall" (needs_clarification with a question that
+        // duplicates business_follow_up almost word for word), and since this check runs first, it was
+        // silently swallowing the warm "Great! For this kind of business, we'd typically recommend..."
+        // intro the business-scenario branch below adds, leaving just the bare follow-up question with
+        // no business framing at all.
+        if (!$isDirectCategoryRequest && !$hasPriceOnlyIntent && !$isMultiCategoryDirectRequest && !$isSizeTierAnswer && !$isBrowseEverythingRequest && $compartmentAskedFor === null && !$hasAskedTooManyClarifications && empty($intentData['is_business_scenario']) && !empty($intentData['needs_clarification']) && !empty($intentData['clarification_question'])) {
             return [
                 'reply' => $intentData['clarification_question'],
                 'products' => [],
