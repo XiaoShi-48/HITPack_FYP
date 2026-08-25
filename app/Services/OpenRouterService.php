@@ -281,6 +281,23 @@ class OpenRouterService
             $assistantHint = $lastAssistantMessage ? mb_substr($lastAssistantMessage['content'] ?? '', 0, 150) : '';
 
             $searchContext = trim($assistantHint . ' ' . ($lastUserMessage['content'] ?? '') . ' ' . $message);
+
+            // A material qualifier mentioned further back than the single immediately-preceding turn
+            // can otherwise get silently dropped here — found this session that "recommend bagasse
+            // products" -> "cheapest" -> [assistant asks which category] -> "containers" lost "bagasse"
+            // entirely, since only the immediately-preceding user turn ("cheapest") is blended in above,
+            // not the original request several turns back. Scans a bounded recent window for a material
+            // keyword the blended context doesn't already carry, and prepends it so it isn't lost.
+            if ($this->products->detectMaterialHint($searchContext) === null) {
+                $recentUserMessages = collect($history)->slice(-10)->where('role', 'user')->pluck('content')->reverse();
+                foreach ($recentUserMessages as $pastMessage) {
+                    $materialFromHistory = $this->products->detectMaterialHint($pastMessage ?? '');
+                    if ($materialFromHistory !== null) {
+                        $searchContext = $materialFromHistory . ' ' . $searchContext;
+                        break;
+                    }
+                }
+            }
         }
 
         // Safety valve: after 2+ clarifying questions in a row with no product shown, stop asking and fall through to a best-effort search instead of risking another loop.
