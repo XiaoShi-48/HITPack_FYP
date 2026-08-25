@@ -287,6 +287,7 @@ class PurchaseResponder
         $failed = [];
         $cartActionItems = [];
         $targetCodes = [];
+        $addedProducts = [];
 
         foreach ($items as $item) {
             $code = $item['code'];
@@ -302,6 +303,12 @@ class PurchaseResponder
                     'product_code' => $code,
                     'cartons' => $cartons,
                 ];
+                // Looked up fresh (plain-array shape, matching the failure path below) rather than
+                // reused from $result['product'] (an Eloquent model) — the caller renders this
+                // straight into a product card, and mixing shapes there is asking for trouble.
+                if ($addedProduct = $this->supabase->getProductByCode($code)) {
+                    $addedProducts[] = $addedProduct;
+                }
             } else {
                 $failed[] = [
                     'code' => $code,
@@ -385,6 +392,13 @@ class PurchaseResponder
             'text' => trim($responseText),
             'cart_action' => $cartAction,
             'product' => $failedProduct,
+            // The products actually touched by this turn (added, or the single out-of-stock failure) —
+            // callers should show these instead of whatever was left over from an earlier turn. Found
+            // this session that a successful add-by-explicit-code (e.g. looking at product A, then
+            // "add HIT-UTS-001 to cart" for unrelated product B) still displayed A's card afterward,
+            // since the reply text was right but nothing corrected the attached product for the
+            // success case — only the single out-of-stock failure ever did.
+            'products' => !empty($addedProducts) ? $addedProducts : ($failedProduct ? [$failedProduct] : []),
             'target_code' => $targetCodes[0] ?? null,
             'any_out_of_stock' => (bool) array_filter($failed, fn ($f) => $f['reason'] === 'out_of_stock'),
         ];
