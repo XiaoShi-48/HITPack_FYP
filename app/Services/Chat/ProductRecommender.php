@@ -39,16 +39,16 @@ class ProductRecommender
             return [];
         }
 
-        // 2. Price Filter (Deterministic Rule)
-        if (isset($filters['price_max']) && is_numeric($filters['price_max'])) {
-            $products = array_filter($products, fn($p) => $p['price'] <= $filters['price_max']);
-        }
-
-        // 3. Category Locking (Prefer LLM Category over old hardcoded keyword map)
+        // 2. Category Locking (Prefer LLM Category over old hardcoded keyword map) — runs BEFORE
+        // the price filter below, since category is the harder constraint. Found this session that
+        // filtering by price FIRST could eliminate every product in the requested category (e.g. no
+        // cup exists under RM50, since the cheapest one is RM145), leaving category-locking nothing
+        // to lock onto — it then silently fell back to unfiltered results, showing an unrelated but
+        // cheap Carry Bag while the reply text still confidently called it a "16oz cup".
         $categoryHint = null;
         if (!empty($filters['categories']) && is_array($filters['categories'])) {
             // First category extracted by LLM IntentExtractor
-            $categoryHint = $filters['categories'][0] ?? null; 
+            $categoryHint = $filters['categories'][0] ?? null;
         } else {
             // Fallback to keyword matching if LLM didn't specify a category
             $categoryHint = $this->detectCategoryHint($msg);
@@ -58,6 +58,24 @@ class ProductRecommender
             $locked = array_filter($products, fn($p) => strtolower($p['category']) === strtolower($categoryHint));
             if (!empty($locked)) {
                 $products = $locked;
+            }
+        }
+
+        // 3. Price Filter (Deterministic Rule) — softer than category: if nothing in the
+        // (already category-locked) pool fits the stated budget, keep the category-correct
+        // results anyway rather than falling through to a cheaper item in the wrong category.
+        if (isset($filters['price_max']) && is_numeric($filters['price_max'])) {
+            $priceFiltered = array_filter($products, fn($p) => $p['price'] <= $filters['price_max']);
+            if (!empty($priceFiltered)) {
+                $products = $priceFiltered;
+            } else {
+                // Nothing in the category-locked pool meets the stated budget — tag the pool so
+                // buildPriceExceedsNote() can tell the customer honestly instead of the reply text
+                // claiming the shown (over-budget) product "fits your request".
+                foreach ($products as &$p) {
+                    $p['_priceExceedsRequested'] = (float) $filters['price_max'];
+                }
+                unset($p);
             }
         }
 
@@ -740,6 +758,27 @@ class ProductRecommender
             'ms' => "Saiz {$fromMl}ml paling hampir dengan saiz {$toOz}oz kami:",
             'zh' => "{$fromMl}ml 最接近我们的 {$toOz}oz 尺寸：",
             default => "{$fromMl}ml is closest to our {$toOz}oz size:",
+        };
+    }
+
+    // Fires when nothing in the category-locked pool met the stated price ceiling, so the price
+    // filter (see recommend() step 3) fell back to showing over-budget results instead of an empty
+    // set — tells the customer honestly instead of the reply text claiming the shown price "fits
+    // your request". Mirrors buildSizeExceedsNote()'s pattern of reading metadata tagged during filtering.
+    public function buildPriceExceedsNote(array $products, string $lang): ?string
+    {
+        if (empty($products) || !isset($products[0]['_priceExceedsRequested'])) {
+            return null;
+        }
+
+        $requested = $products[0]['_priceExceedsRequested'];
+        $cheapest = number_format(min(array_column($products, 'price')), 2);
+        $requestedFormatted = rtrim(rtrim(number_format($requested, 2), '0'), '.');
+
+        return match ($lang) {
+            'ms' => "Maaf, tiada pilihan pada harga bawah RM{$requestedFormatted} untuk ini. Pilihan termurah kami ialah RM{$cheapest}:",
+            'zh' => "抱歉，没有低于 RM{$requestedFormatted} 的选项。我们最便宜的选择是 RM{$cheapest}：",
+            default => "Sorry, there's nothing under RM{$requestedFormatted} for this — our cheapest option is RM{$cheapest}:",
         };
     }
 }
