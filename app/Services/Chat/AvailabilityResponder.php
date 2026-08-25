@@ -31,6 +31,24 @@ class AvailabilityResponder
             return null;
         }
 
+        // An explicit code in the message always answers for that one product — checked against
+        // context first (to reuse already-loaded data), then the database directly, so this works
+        // even at the very start of a conversation with no context products yet.
+        if (preg_match('/\b([A-Z]{2,}-[A-Z0-9]+-\d+)\b/i', $message, $codeMatch)) {
+            $code = strtoupper($codeMatch[1]);
+            $targeted = collect($contextProducts)->first(fn ($p) => strtoupper($p['code'] ?? '') === $code);
+
+            if ($targeted) {
+                return $this->availabilityForOne($targeted, $lang) + ['product' => $targeted];
+            }
+
+            $fromDb = $this->supabase->getProductByCode($code);
+
+            if ($fromDb) {
+                return $this->availabilityForOne($fromDb, $lang) + ['product' => $fromDb];
+            }
+        }
+
         if (empty($contextProducts)) {
             return [
                 'text' => match ($lang) {
@@ -39,16 +57,6 @@ class AvailabilityResponder
                     default => 'Which product are you referring to?',
                 },
             ];
-        }
-
-        // An explicit code in the message answers for just that one, even with several products in context.
-        if (preg_match('/\b([A-Z]{2,}-[A-Z0-9]+-\d+)\b/i', $message, $codeMatch)) {
-            $code = strtoupper($codeMatch[1]);
-            $targeted = collect($contextProducts)->first(fn ($p) => strtoupper($p['code'] ?? '') === $code);
-
-            if ($targeted) {
-                return $this->availabilityForOne($targeted, $lang);
-            }
         }
 
         if (count($contextProducts) === 1) {

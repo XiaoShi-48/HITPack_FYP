@@ -265,15 +265,24 @@ class ChatController extends Controller
 
         if ($availability = $availabilityResponder->respond($message, $contextProducts, $signals->lang)) {
 
+            // An explicit code resolved directly (possibly outside the stale context, e.g. the very
+            // first message of a conversation) takes over as the product shown, instead of whatever
+            // was left over from an earlier, unrelated turn.
+            $availabilityProducts = !empty($availability['product']) ? [$availability['product']] : $contextProducts;
+
+            $isOutOfStock = str_contains($availability['text'], 'out of stock') || str_contains($availability['text'], 'kehabisan stok') || str_contains($availability['text'], '缺货');
+
             // "Add to cart" only shown for exactly one product — ambiguous with 2+, each card has its own button.
             // Uses "how many cartons do I need" (not "...do you need"), since chips are sent as the customer's own message.
-            $suggestions = count($contextProducts) === 1
-                ? [ChatChips::t('add_to_cart', $signals->lang), ChatChips::t('how_many_cartons_i', $signals->lang), ChatChips::t('show_similar', $signals->lang)]
-                : [ChatChips::t('how_many_cartons_i', $signals->lang), ChatChips::t('show_similar', $signals->lang)];
+            $suggestions = match (true) {
+                $isOutOfStock => [ChatChips::t('show_alternatives', $signals->lang), ChatChips::t('delivery_timeline', $signals->lang), ChatChips::t('what_products', $signals->lang)],
+                count($availabilityProducts) === 1 => [ChatChips::t('add_to_cart', $signals->lang), ChatChips::t('how_many_cartons_i', $signals->lang), ChatChips::t('show_similar', $signals->lang)],
+                default => [ChatChips::t('how_many_cartons_i', $signals->lang), ChatChips::t('show_similar', $signals->lang)],
+            };
 
             $result = $this->buildResult(
                 $availability['text'],
-                $contextProducts,
+                $availabilityProducts,
                 $suggestions,
                 $sessionId
             );
