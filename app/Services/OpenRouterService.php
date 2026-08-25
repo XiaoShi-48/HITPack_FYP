@@ -516,9 +516,18 @@ class OpenRouterService
             $singleCategoryFilters = $extractedFilters;
             $singleCategorySearchContext = $searchContext;
 
-            // Same fix as the multi-category loop above, for when only one category was named this turn but its size filter was actually established for Cups earlier.
-            if (($requestedCategories[0] ?? null) !== 'Cups' && $sizeWasForCups) {
-                unset($singleCategoryFilters['size_oz'], $singleCategoryFilters['size_ml'], $singleCategoryFilters['size_mm']);
+            if (($requestedCategories[0] ?? null) !== 'Cups') {
+                // Same fix as the multi-category loop above, for when only one category was named this turn but its size filter was actually established for Cups earlier.
+                if ($sizeWasForCups) {
+                    unset($singleCategoryFilters['size_oz'], $singleCategoryFilters['size_ml'], $singleCategoryFilters['size_mm']);
+                }
+                // Strip stray "cups" wording unconditionally (not just when $sizeWasForCups) — found this
+                // session that $searchContext can carry the word "cups" from the ASSISTANT's own multi-option
+                // clarifying question (e.g. "cups, containers, bags, trays, or utensils?"), not just from an
+                // actual cup mention. That word alone falsely triggered excludeByIntent()'s $cupIntent, which
+                // then wrongly stripped out the one real bagasse container from the results because its name
+                // contains "Lid" (the lid included with the container, not a lid being sold separately) —
+                // producing an honest-but-wrong "couldn't find an exact match" instead of showing it.
                 $singleCategorySearchContext = $this->products->stripCupLanguage($singleCategorySearchContext);
             }
 
@@ -527,6 +536,9 @@ class OpenRouterService
 
         // Deterministic "our largest size is X" notice — never depends on the LLM remembering to mention the requested size wasn't available.
         $sizeExceedsNote = $this->products->buildSizeExceedsNote($products, $lang);
+
+        // Deterministic "nothing under your budget" notice — mirrors sizeExceedsNote, but for price: never depends on the LLM noticing the shown product exceeds the stated price ceiling.
+        $priceExceedsNote = $this->products->buildPriceExceedsNote($products, $lang);
 
         // The oz figure is read off the actual matched product, not IntentExtractor's own raw ml/30 conversion — those two can disagree when the naive conversion lands on a size we don't carry.
         $actualMatchedOz = null;
@@ -600,8 +612,8 @@ class OpenRouterService
             }
         }
 
-        // When a deterministic size note above already fires, skip the LLM narrative entirely — it was found to restate the same unavailability anyway, producing a duplicated message.
-        if ($sizeExceedsNote || $sizeConvertedNote || $sizeUndersizedNote || $compartmentExceedsNote) {
+        // When a deterministic size/price note above already fires, skip the LLM narrative entirely — it was found to restate the same unavailability anyway, producing a duplicated message.
+        if ($sizeExceedsNote || $sizeConvertedNote || $sizeUndersizedNote || $compartmentExceedsNote || $priceExceedsNote) {
             // All three notes already introduce the product being shown — this just needs to ask the
             // next question, not re-describe the product a second time.
             $reply = match ($lang) {
@@ -626,7 +638,7 @@ class OpenRouterService
             };
         }
 
-        $note = $sizeExceedsNote ?: ($sizeConvertedNote ?: ($sizeUndersizedNote ?: $compartmentExceedsNote));
+        $note = $sizeExceedsNote ?: ($sizeConvertedNote ?: ($sizeUndersizedNote ?: ($compartmentExceedsNote ?: $priceExceedsNote)));
 
         return [
             'reply' => $note ? "{$note}\n\n{$reply}" : $reply,

@@ -74,6 +74,25 @@ class RuleResponder
             };
         }
 
+        // Deterministic (never LLM-generated) — a request for an item genuinely absent from the
+        // catalog (straws, napkins/tissues — checked against the full catalog this session, neither
+        // exists under any category) was previously getting silently substituted with an unrelated
+        // but semantically-adjacent product (e.g. asking for straws returned a Wooden Stirrer
+        // presented as if it satisfied the request) instead of an honest "we don't carry that." A
+        // similarity-score cutoff was considered instead but rejected — it scored genuine business-
+        // scenario queries (e.g. "fried chicken packaging" at 0.356) lower than this exact false
+        // match (0.512), so it would have broken working business-scenario recommendations.
+        $isUncarriedItemQuestion = (bool) preg_match('/\b(straws?|penyedut\s*minuman|napkins?|tissues?|serviettes?|tisu)\b/iu', $msg)
+            || str_contains($msg, '吸管') || str_contains($msg, '纸巾') || str_contains($msg, '餐巾纸');
+
+        if (!$hasProductCode && $isUncarriedItemQuestion) {
+            return match ($lang) {
+                'ms' => 'Maaf, kami tidak menjual item ini. Kami menawarkan cawan, bekas, beg, dulang, dan peralatan makan yang mesra alam.',
+                'zh' => '抱歉，我们目前不销售此产品。我们提供环保杯子、容器、袋子、托盘和餐具。',
+                default => "Sorry, we don't carry that item. We offer eco-friendly cups, containers, carry bags, trays, and utensils.",
+            };
+        }
+
         return null;
     }
 }
