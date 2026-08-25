@@ -110,10 +110,16 @@ class IntentClassifier
     // "What do you have/sell?" is a request to browse the whole catalog, not a missing detail.
     public static function isBrowseEverythingQuery(string $message): bool
     {
+        // Chinese checked separately via str_contains() rather than inside the \b-wrapped regex above —
+        // \b relies on a word/non-word character transition, and CJK text has no such boundary between
+        // "什么" and whatever follows it immediately with no space (e.g. "你们卖什么产品？"), so embedding
+        // "你们卖什么" inside \b...\b silently never matched. Found this session that this caused a
+        // browse-everything question to be treated as NOT a fresh request, letting a stale, unrelated
+        // product card from an earlier turn leak into the reply instead of a clean category listing.
         return (bool) preg_match(
-            '/\b(what (?:do you have|do you sell|products? do you (?:have|offer|sell))|show me everything|apa (?:yang )?(?:awak|kamu) (?:ada|jual)|你们卖什么)\b/iu',
+            '/\b(what (?:do you have|do you sell|products? do you (?:have|offer|sell))|show me everything|apa (?:yang )?(?:awak|kamu) (?:ada|jual))\b/i',
             $message
-        );
+        ) || str_contains($message, '你们卖什么') || str_contains($message, '你们有什么');
     }
 
     // RuleResponder answers deterministic single-topic messages (delivery, payment, discount) by

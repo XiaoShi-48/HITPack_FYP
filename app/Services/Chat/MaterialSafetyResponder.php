@@ -74,10 +74,48 @@ class MaterialSafetyResponder
         ];
     }
 
+    // Bypasses Tavily/LLM entirely, same reasoning as respondMicrowave() above — a generic "can it
+    // hold hot soup" question needs to be grounded in the actual context product's material, which
+    // the free-text LLM path wasn't reliably doing (it answered with generic hot-packaging advice
+    // instead of confirming/denying for the specific product shown).
+    public function respondHotLiquid(string $message, string $msg, string $lang, array $contextProducts): ?array
+    {
+        $hasHotLiquidWord = (bool) preg_match('/\bhot\s+(drinks?|liquids?|soups?|beverages?|coffee|tea|water|food)\b/i', $message)
+            || (bool) preg_match('/\bhold(?:s|ing)?\s+hot\b/i', $message)
+            || (bool) preg_match('/panas/iu', $message)
+            || str_contains($message, '热饮') || str_contains($message, '装热') || str_contains($message, '热水') || str_contains($message, '热汤');
+
+        if (!$hasHotLiquidWord) {
+            return null;
+        }
+
+        // Category-default fallback deliberately OFF here — unlike a direct "is this cup safe for hot
+        // drinks" question, a bare "hot drinks" mention alone is too weak a signal on its own (it's
+        // exactly the kind of phrase that shows up as a business-scenario follow-up answer, e.g. "hot
+        // drinks, around 500 cups a month" describing a café's needs). Without an explicit material or
+        // an actual product already in context, this now correctly falls through instead of hijacking
+        // that answer into a generic "depends on material" dump and derailing the recommendation flow.
+        $materials = $this->resolveMaterials($message, $msg, $contextProducts, allowCategoryDefault: false);
+
+        $facts = array_values(array_filter(array_map(
+            fn ($m) => $this->materialHotLiquidFact($m, $lang),
+            $materials
+        )));
+
+        if (empty($facts)) {
+            return null;
+        }
+
+        return [
+            'reply' => $this->formatFacts($facts, $lang),
+            'products' => $contextProducts,
+        ];
+    }
+
     // Shared material-resolution order: keyword scan (an explicit material named in THIS message) -> context product's material -> category default.
     // Keyword scan goes first — if the customer names a material directly ("a bagasse container"), that's a stronger
     // signal than whatever product happens to still be in context from an earlier, unrelated turn.
-    protected function resolveMaterials(string $message, string $msg, array $contextProducts, bool $includeKeywordScan = true): array
+    protected function resolveMaterials(string $message, string $msg, array $contextProducts, bool $includeKeywordScan = true, bool $allowCategoryDefault = true): array
     {
         $materials = [];
 
@@ -116,7 +154,7 @@ class MaterialSafetyResponder
             }
         }
 
-        if (empty($materials)) {
+        if (empty($materials) && $allowCategoryDefault) {
             $categoryForMaterial = $this->products->detectCategoryHint($message);
             if ($categoryForMaterial !== null) {
                 $materials = $this->getCategoryMaterials($categoryForMaterial);
@@ -183,6 +221,50 @@ class MaterialSafetyResponder
                 'en' => "molded pulp packaging, similar to bagasse, can typically tolerate short periods of microwave use at low heat, but isn't designed for prolonged or high-heat use",
                 'ms' => 'pembungkusan pulpa acuan, seperti bagasse, biasanya boleh tahan penggunaan microwave singkat pada haba rendah, tetapi tidak direka untuk penggunaan berpanjangan atau haba tinggi',
                 'zh' => '模压纸浆包装与蔗渣类似，通常可以在低温下短时间使用微波炉，但不适合长时间或高温使用',
+            ],
+        ];
+
+        return $facts[$material][$lang] ?? $facts[$material]['en'] ?? null;
+    }
+
+    // Hardcoded, zero-LLM hot-liquid-tolerance fact per material — DRAFT WORDING, same reasoning as materialMicrowaveFact() above.
+    protected function materialHotLiquidFact(string $material, string $lang): ?string
+    {
+        $facts = [
+            'corn starch' => [
+                'en' => "corn starch-based packaging isn't recommended for hot liquids — it can soften or deform above around 45°C (113°F), so it's best suited for cold drinks and food only",
+                'ms' => 'pembungkusan berasaskan kanji jagung tidak disyorkan untuk cecair panas — ia boleh melembut atau melengkung pada suhu melebihi 45°C, jadi lebih sesuai untuk minuman dan makanan sejuk sahaja',
+                'zh' => '玉米淀粉包装不建议用于热液体——温度超过约45°C时可能变软或变形，只适合冷饮和冷食',
+            ],
+            'bagasse' => [
+                'en' => "bagasse packaging holds hot liquids and food well — it's naturally heat-resistant and one of the more common choices for hot food service",
+                'ms' => 'pembungkusan bagasse boleh menampung cecair dan makanan panas dengan baik — ia tahan haba secara semula jadi dan salah satu pilihan biasa untuk perkhidmatan makanan panas',
+                'zh' => '蔗渣包装能很好地盛装热液体和热食，天然耐热，是盛装热食的常见选择之一',
+            ],
+            'paper' => [
+                'en' => "paper cups and containers are generally fine for hot drinks and food — that's one of their most common uses",
+                'ms' => 'cawan dan bekas kertas secara amnya sesuai untuk minuman dan makanan panas — ini salah satu kegunaan paling biasa',
+                'zh' => '纸杯和纸容器通常适合盛装热饮和热食，这是它们最常见的用途之一',
+            ],
+            'kraft paper' => [
+                'en' => 'kraft paper packaging generally holds up well with hot food and drinks',
+                'ms' => 'pembungkusan kertas kraf secara amnya sesuai untuk makanan dan minuman panas',
+                'zh' => '牛皮纸包装通常能很好地承受热食和热饮',
+            ],
+            'PLA' => [
+                'en' => "PLA is not suitable for hot liquids — it has a low melting point and can warp or soften well below typical hot-drink temperatures, it's intended for cold drinks only",
+                'ms' => 'PLA tidak sesuai untuk cecair panas — ia mempunyai takat lebur yang rendah dan boleh melengkung atau melembut pada suhu jauh lebih rendah daripada suhu minuman panas biasa, ia hanya untuk minuman sejuk',
+                'zh' => 'PLA 不适合热液体——熔点较低，在远低于一般热饮温度时就可能变形或软化，仅适用于冷饮',
+            ],
+            'wood' => [
+                'en' => 'wooden items handle hot food and liquids well',
+                'ms' => 'barangan kayu boleh menampung makanan dan cecair panas dengan baik',
+                'zh' => '木制品能很好地承受热食和热液体',
+            ],
+            'molded pulp' => [
+                'en' => 'molded pulp packaging, similar to bagasse, holds up well with hot food',
+                'ms' => 'pembungkusan pulpa acuan, seperti bagasse, sesuai untuk makanan panas',
+                'zh' => '模压纸浆包装与蔗渣类似，适合盛装热食',
             ],
         ];
 

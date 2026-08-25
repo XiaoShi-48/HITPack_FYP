@@ -17,11 +17,43 @@ class CartonQueryResponder
         $msg = preg_replace('/-{2,}/', '-', $msg);
         $msg = preg_replace('/\s{2,}/', ' ', $msg);
 
+        // ── Customer asks a budget question with no single product to calculate against — either no
+        // context at all (e.g. "budget RM500, what can I get?") or 2+ unrelated products left over
+        // from an earlier, different turn (e.g. containers were shown, then the customer asks a fresh
+        // budget question with no stated quantity — logged-in conversations especially can carry stale
+        // context across topics like this, since a new session_id doesn't start a new conversation for
+        // an authenticated account). The affordability branch below only fires with EXACTLY one
+        // existing product, so without this the message fell through to a free-text LLM reply (empty
+        // context) or a confusing generic fallback dragging along the stale products (2+ context).
+        if (
+            count($contextProducts) !== 1 &&
+            preg_match('/\bRM\s*(\d+(?:[.,]\d+)?)\b/i', $msg) &&
+            $this->products->detectCategoryHint($msg) === null
+        ) {
+            return [
+                'text' => match ($lang) {
+                    'ms' => 'Baik! Jenis pembungkusan apa yang anda perlukan? (cawan, bekas, beg, dulang, atau peralatan makan)',
+                    'zh' => '好的！您需要哪种类型的包装？（杯子、容器、袋子、托盘或餐具）',
+                    default => 'Sure! What type of packaging are you looking for? (cups, containers, bags, trays, or utensils)',
+                },
+                'resolved' => null,
+                // Signals ChatController to drop whatever stale products were left over from an earlier,
+                // unrelated turn instead of attaching them to this fresh clarifying question.
+                'reset_context' => true,
+            ];
+        }
+
         // ── Customer asks "How many pieces are in ONE carton?" ──
         if (
             count($contextProducts) === 1 &&
+            // No RM figure present — a budget/affordability question like "how many cartons can I
+            // get with RM500?" must never be read as this FAQ, it belongs to the affordability branch
+            // below instead. Found this session that the old "how many...carton" pattern matched that
+            // phrasing too, since it had no such exclusion and no requirement that "pieces/pcs" (not
+            // just "cartons") is what's actually being asked "how many" of.
+            !preg_match('/\bRM\s*\d/i', $msg) &&
             preg_match(
-                '/(pcs\s*per\s*carton|pieces?\s*per\s*carton|carton\s*size|per\s*carton|each\s*carton|how\s+many.*carton|how\s+many.*box|pieces?.*carton|pcs.*carton|per\s+box|each\s+box|每箱|一箱|每箱几件|每箱多少件|每盒|setiap\s*karton|satu\s*karton)/i',
+                '/(pcs\s*per\s*carton|pieces?\s*per\s*carton|carton\s*size|per\s*carton|each\s*carton|how\s+many\s+(?:pcs|pieces)\b.{0,20}\b(?:carton|box)|pieces?.*carton|pcs.*carton|per\s+box|each\s+box|每箱|一箱|每箱几件|每箱多少件|每盒|setiap\s*karton|satu\s*karton)/i',
                 strtolower($msg)
             )
         ) {
@@ -103,6 +135,26 @@ class CartonQueryResponder
                     'product' => $product,
                 ];
             }
+        }
+
+        // ── Customer says "2 cartons" with 2+ products in context and no code named — can't tell
+        // which one this applies to, so ask instead of silently dropping the quantity or guessing.
+        if (
+            count($contextProducts) > 1 &&
+            preg_match('/(\d+)\s*(cartons?|ctns?|ctn|karton|箱)/i', $msg, $m) &&
+            !preg_match('/\b([A-Z]{2,}-[A-Z0-9]+-\d+)\b/i', $msg)
+        ) {
+            $cartons = (int) $m[1];
+            $names = collect($contextProducts)->map(fn ($p) => "{$p['name']} ({$p['code']})")->implode(', ');
+
+            return [
+                'text' => match ($lang) {
+                    'ms' => "{$cartons} karton untuk produk yang mana? {$names}",
+                    'zh' => "{$cartons} 箱是指哪个产品？{$names}",
+                    default => "Which product would you like {$cartons} carton(s) of? {$names}",
+                },
+                'resolved' => null,
+            ];
         }
 
         // ── Customer says "2 cartons" ──

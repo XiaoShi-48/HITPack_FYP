@@ -77,9 +77,14 @@ class KnowledgeResponder
         // (do you have packaging boxes) fell through to the generic-question check below (it matches the
         // Chinese question word "吗") and got a false "not found" answer from Tavily instead of an actual
         // product search, even though HITPack does sell that category.
+        // Category names (cups, containers, bags, trays, utensils) mirror ProductRecommender's own
+        // categoryKeywordMap() — found this session that "你们卖什么产品？" (what products) was already
+        // excluded via "产品" below, but "你们卖什么杯子？" (what cups) named a specific category instead
+        // of the generic word and slipped past this check entirely, misrouting a real product-browse
+        // question into the knowledge/Tavily path.
         if (
             preg_match('/\b(cadang(?:kan)?|produk|nak\s+beli|hendak\s+beli|ada\s+jual)\b/iu', $msg)
-            || preg_match('/有没有|有.{0,6}吗|推荐|产品|商品/u', $msg)
+            || preg_match('/有没有|有.{0,6}吗|推荐|产品|商品|杯|容器|托盘|餐具|袋|餐盒|餐盘/u', $msg)
         ) {
             return false;
         }
@@ -89,7 +94,11 @@ class KnowledgeResponder
         }
 
         // A business self-description ("thinking of opening...", "I run a...") belongs to the business-scenario path, not a live web search — otherwise a question like "what do I need" gets answered with real but off-topic business-permit/registration advice pulled from the web instead of a packaging recommendation.
-        if (preg_match('/\b(i\s+(?:own|run|have|operate|sell|manage|do|offer|provide)|we\s+(?:own|run|have|operate|sell|manage|do|offer|provide)|owner|opening\s+a|starting\s+a|my\s+(?:business|shop|stall|store))\b/i', $msg)) {
+        // Also covers a third-person subject ("our stall does economy rice") and a gerund construction
+        // ("started a small business selling kuih") — found this session that neither matched the
+        // original i/we+verb pattern, so a business question phrased this way fell through to this
+        // knowledge/Tavily path instead of the business-scenario recommendation flow.
+        if (preg_match('/\b(i\s+(?:own|run|have|operate|sell|manage|do|offer|provide)|we\s+(?:own|run|have|operate|sell|manage|do|offer|provide)|owner|opening\s+a|starting\s+a|my\s+(?:business|shop|stall|store)|our\s+(?:business|shop|stall|store)|business\s+selling|stall\s+selling)\b/i', $msg)) {
             return false;
         }
 
