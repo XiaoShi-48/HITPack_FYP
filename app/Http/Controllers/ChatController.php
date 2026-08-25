@@ -193,6 +193,19 @@ class ChatController extends Controller
             $pending = $lastAssistantMessage->cart_action ?? null;
             $contextProducts = $lastAssistantMessage->products ?? [];
 
+            // An affirmation can carry its own quantity or code too (e.g. "yes add 3 cartons"), not
+            // just a bare "yes" — without this, any quantity actually stated here was silently
+            // dropped in favor of whatever default (usually 1 carton, or the pending amount) the
+            // confirm message below would otherwise fall back to.
+            $explicitCartons = null;
+            if (preg_match('/(\d+)\s*(cartons?|ctns?|ctn|karton|箱)/i', $message, $cartonMatch)) {
+                $explicitCartons = (int) $cartonMatch[1];
+            }
+            $explicitCode = null;
+            if (preg_match('/\b([A-Z]{2,}-[A-Z0-9]+-\d+)\b/i', $message, $codeMatch)) {
+                $explicitCode = strtoupper($codeMatch[1]);
+            }
+
             // Case 1: pending add-to-cart — if it was out of stock, "yes" means "find alternatives", not "retry the same failed add".
             if ($pending && ($pending['type'] ?? null) === 'add_to_cart') {
                 if (!empty($pending['out_of_stock']) && !empty($pending['category'])) {
@@ -201,8 +214,9 @@ class ChatController extends Controller
                     return response()->json($result);
                 }
 
-                $confirmMsg = "add to cart {$pending['product_code']}"
-                    . (!empty($pending['cartons']) ? " {$pending['cartons']} cartons" : '');
+                $cartons = $explicitCartons ?? ($pending['cartons'] ?? null);
+                $confirmMsg = 'add to cart ' . ($explicitCode ?? $pending['product_code'])
+                    . ($cartons ? " {$cartons} cartons" : '');
 
                 $purchase = $purchaseResponder->respond($confirmMsg, $signals->lang, Auth::id(), []);
 
@@ -213,11 +227,16 @@ class ChatController extends Controller
                 }
             }
 
-            // Case 2: no pending action — synthesize "add to cart", embedding the code when exactly one product is shown so a login-wall hit still has something specific to resume.
+            // Case 2: no pending action — synthesize "add to cart", embedding the code when exactly one product is shown (or explicitly named in this message) so a login-wall hit still has something specific to resume.
             if (!empty($contextProducts)) {
-                $confirmMsg = count($contextProducts) === 1 && !empty($contextProducts[0]['code'])
-                    ? "add to cart {$contextProducts[0]['code']}"
-                    : 'add to cart';
+                $targetCode = $explicitCode
+                    ?? (count($contextProducts) === 1 && !empty($contextProducts[0]['code']) ? $contextProducts[0]['code'] : null);
+
+                // A stated quantity must survive even without a specific target code (e.g. "yes add 3
+                // cartons" after the assistant already singled out one product from 2+ shown) — it was
+                // previously dropped entirely whenever $targetCode stayed null, silently defaulting to 1.
+                $confirmMsg = ($targetCode ? "add to cart {$targetCode}" : 'add to cart')
+                    . ($explicitCartons ? " {$explicitCartons} cartons" : '');
 
                 $purchase = $purchaseResponder->respond($confirmMsg, $signals->lang, Auth::id(), $contextProducts);
 
@@ -280,11 +299,20 @@ class ChatController extends Controller
                 default => [ChatChips::t('how_many_cartons_i', $signals->lang), ChatChips::t('show_similar', $signals->lang)],
             };
 
+            // So a follow-up "Show alternative products" click has something to resolve against.
+            $availabilityCartAction = ($isOutOfStock && count($availabilityProducts) === 1) ? [
+                'type' => 'add_to_cart',
+                'product_code' => $availabilityProducts[0]['code'],
+                'category' => $availabilityProducts[0]['category'] ?? null,
+                'out_of_stock' => true,
+            ] : null;
+
             $result = $this->buildResult(
                 $availability['text'],
                 $availabilityProducts,
                 $suggestions,
-                $sessionId
+                $sessionId,
+                $availabilityCartAction
             );
 
             $this->persistChatTurn($conversation, $message, $result);
@@ -307,7 +335,15 @@ class ChatController extends Controller
                 ? [ChatChips::t('show_alternatives', $signals->lang), ChatChips::t('delivery_timeline', $signals->lang), ChatChips::t('what_products', $signals->lang)]
                 : [ChatChips::t('add_to_cart', $signals->lang), ChatChips::t('how_many_cartons_i', $signals->lang), ChatChips::t('show_similar', $signals->lang)];
 
-            $result = $this->buildResult($bareCode['text'], [$bareCode['product']], $suggestions, $sessionId);
+            // So a follow-up "Show alternative products" click has something to resolve against.
+            $bareCodeCartAction = $isOutOfStock ? [
+                'type' => 'add_to_cart',
+                'product_code' => $bareCode['product']['code'],
+                'category' => $bareCode['product']['category'] ?? null,
+                'out_of_stock' => true,
+            ] : null;
+
+            $result = $this->buildResult($bareCode['text'], [$bareCode['product']], $suggestions, $sessionId, $bareCodeCartAction);
             $this->persistChatTurn($conversation, $message, $result);
             return response()->json($result);
         }
@@ -334,7 +370,11 @@ class ChatController extends Controller
                 };
 
                 // Show the product this calc actually resolved against, not leftover products still sitting in context from the previous turn.
-                $cartonProducts = !empty($carton['product']) ? [$carton['product']] : $contextProducts;
+                $cartonProducts = match (true) {
+                    !empty($carton['product']) => [$carton['product']],
+                    !empty($carton['reset_context']) => [],
+                    default => $contextProducts,
+                };
 
                 $result = $this->buildResult($carton['text'], $cartonProducts, $suggestions, $sessionId, $cartAction);
                 $this->persistChatTurn($conversation, $message, $result);

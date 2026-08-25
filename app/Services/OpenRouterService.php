@@ -138,6 +138,13 @@ class OpenRouterService
             return $reply;
         }
 
+        // Deterministic hot-liquid-tolerance answer — same reasoning as composting/microwave above,
+        // grounds "can it hold hot soup" in the actual context product's material instead of a
+        // generic LLM answer about hot packaging in general.
+        if ($reply = $this->materialSafety->respondHotLiquid($message, $msg, $lang, $contextProducts)) {
+            return $reply;
+        }
+
         if ($this->knowledge->canAnswer($msg)) {
             return [
                 'reply' => $this->knowledge->answer($lang, $msg),
@@ -228,16 +235,43 @@ class OpenRouterService
         }
 
         // "I own/run a ..." — checked on its own so the business-scenario branch below can require it on the CURRENT message, not just trust whatever the LLM inferred from blended history.
-        $isOwnershipLanguage = (bool) preg_match('/\b(i\s+(?:own|run|have|operate|sell|manage|do|offer|provide)|we\s+(?:own|run|have|operate|sell|manage|do|offer|provide)|owner|my\s+(?:business|shop|stall|store)\s+(?:is|does|sells)|saya\s+(?:ada|jual|memiliki|uruskan)|我(?:开|卖|经营))\b/iu', $message);
+        // Also covers a third-person subject ("our stall does economy rice") and a gerund construction
+        // ("started a small business selling kuih") — found this session that neither matched the
+        // original i/we+verb pattern (no "I/we" immediately before the verb), so a message like this
+        // wasn't guaranteed fresh treatment even once IntentExtractor's own prompt was taught to
+        // recognize it as a business scenario.
+        $isOwnershipLanguage = (bool) preg_match('/\b(i\s+(?:own|run|have|operate|sell|manage|do|offer|provide)|we\s+(?:own|run|have|operate|sell|manage|do|offer|provide)|owner|my\s+(?:business|shop|stall|store)\s+(?:is|does|sells)|our\s+(?:business|shop|stall|store)\s+(?:is|does|sells|serves)|business\s+selling|stall\s+selling|saya\s+(?:ada|jual|memiliki|uruskan)|我(?:开|卖|经营))\b/iu', $message);
 
         // "Show me X" / "cheapest X" are self-sufficient fresh requests — blending in the previous message would leak stale details like an old size into them. Continuations ("for hot water") still need it.
         // "I own/run a ..." is the same kind of fresh topic — without this, a business-scenario message inherits whatever size/price filter the previous unrelated turn left behind (e.g. a leftover "20oz" note showing up on "I own a flower shop").
+        // A message that directly names a category (e.g. "cups under RM50") is the same kind of
+        // self-sufficient fresh topic — without this, a stale, topically unrelated category from an
+        // earlier turn (e.g. containers) still gets blended into both the search context AND the
+        // IntentExtractor history, sometimes confusing its category extraction enough that it returns
+        // a completely different category than the one actually named in the current message.
+        //
+        // Exception: a BARE category word ("containers") with nothing else, sent right after the
+        // assistant's own clarifying question, is answering that question, not starting a new topic —
+        // found this session that treating it as fresh dropped an earlier material qualifier (e.g.
+        // "bagasse products" -> "which category?" -> "containers") from the actual search, even though
+        // the reply text (written by a separate call that still sees full history) kept mentioning
+        // bagasse, showing corn starch products mislabeled as bagasse options. A longer message like
+        // "cups under RM50" still counts as fresh even after a question, since it's clearly its own
+        // self-contained request, not just a one-word answer.
+        $categoryHint = $this->products->detectCategoryHint($message);
+        $lastAssistantWasQuestion = str_ends_with(trim($lastTurn['content'] ?? ''), '?');
+        $isBareCategoryAnswer = $categoryHint !== null
+            && $lastAssistantWasQuestion
+            && str_word_count(trim($message)) <= 2;
+
         $isFreshBrowseRequest = (bool) preg_match(
             '/^\s*(show me|recommend|browse|what products|give me|list)\b/i',
             $message
         ) || (bool) preg_match('/\b(products?|items?)\b/i', $message)
             || IntentClassifier::isCheapestQuery($message)
-            || $isOwnershipLanguage;
+            || $isOwnershipLanguage
+            || ($categoryHint !== null && !$isBareCategoryAnswer)
+            || IntentClassifier::isBrowseEverythingQuery($message);
 
         $searchContext = $message;
         if (!empty($history) && !$isFreshBrowseRequest) {
@@ -375,6 +409,17 @@ class OpenRouterService
         }
         if (!empty($intentData['categories']) && is_array($intentData['categories'])) {
             $extractedFilters['categories'] = $intentData['categories'];
+        } elseif (empty($extractedFilters['categories'])) {
+            // IntentExtractor (an LLM call) doesn't always reliably extract a category from every
+            // phrasing — found this session that "你好，你们卖什么杯子？" sometimes came back with no
+            // category at all, so the search ran catalog-wide and matched nothing, while the reply
+            // synthesis step still generically claimed product cards were shown. Falls back to the
+            // same deterministic keyword map used elsewhere (categoryKeywordMap()) so a category
+            // named directly in the message is never lost to one inconsistent LLM call.
+            $categoryHint = $this->products->detectCategoryHint($message);
+            if ($categoryHint !== null) {
+                $extractedFilters['categories'] = [$categoryHint];
+            }
         }
         if (!empty($intentData['search_term'])) {
             $extractedFilters['search_term'] = $intentData['search_term'];
