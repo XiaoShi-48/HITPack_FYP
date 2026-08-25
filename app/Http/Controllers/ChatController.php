@@ -221,7 +221,9 @@ class ChatController extends Controller
                 $purchase = $purchaseResponder->respond($confirmMsg, $signals->lang, Auth::id(), []);
 
                 if ($purchase !== null) {
-                    $result = $this->buildResult($purchase['text'], $contextProducts, $this->suggestionsForPurchase($purchase, $signals->lang), $sessionId, $purchase['cart_action'] ?? null);
+                    // Shows the product actually touched by this turn instead of whatever the pending action's stale card was.
+                    $purchaseProducts = !empty($purchase['products']) ? $purchase['products'] : $contextProducts;
+                    $result = $this->buildResult($purchase['text'], $purchaseProducts, $this->suggestionsForPurchase($purchase, $signals->lang), $sessionId, $purchase['cart_action'] ?? null);
                     $this->persistChatTurn($conversation, $message, $result);
                     return response()->json($result);
                 }
@@ -241,7 +243,9 @@ class ChatController extends Controller
                 $purchase = $purchaseResponder->respond($confirmMsg, $signals->lang, Auth::id(), $contextProducts);
 
                 if ($purchase !== null) {
-                    $result = $this->buildResult($purchase['text'], $contextProducts, $this->suggestionsForPurchase($purchase, $signals->lang), $sessionId, $purchase['cart_action'] ?? null);
+                    // Shows the product actually touched by this turn instead of whatever was left over from the previous turn.
+                    $purchaseProducts = !empty($purchase['products']) ? $purchase['products'] : $contextProducts;
+                    $result = $this->buildResult($purchase['text'], $purchaseProducts, $this->suggestionsForPurchase($purchase, $signals->lang), $sessionId, $purchase['cart_action'] ?? null);
                     $this->persistChatTurn($conversation, $message, $result);
                     return response()->json($result);
                 }
@@ -269,9 +273,10 @@ class ChatController extends Controller
             $purchase = $purchaseResponder->respond($message, $signals->lang, Auth::id(), $contextProducts);
 
             if ($purchase !== null) {
-                // On a single out-of-stock failure, show the product that actually failed instead of
-                // whatever stale card was left over from the previous turn.
-                $purchaseProducts = !empty($purchase['product']) ? [$purchase['product']] : $contextProducts;
+                // Shows the product(s) actually touched by this turn — added, or the single
+                // out-of-stock failure — instead of whatever stale card was left over from the
+                // previous turn.
+                $purchaseProducts = !empty($purchase['products']) ? $purchase['products'] : $contextProducts;
 
                 $result = $this->buildResult($purchase['text'], $purchaseProducts, $this->suggestionsForPurchase($purchase, $signals->lang), $sessionId, $purchase['cart_action'] ?? null);
                 $this->persistChatTurn($conversation, $message, $result);
