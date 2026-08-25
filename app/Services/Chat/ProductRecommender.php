@@ -403,7 +403,7 @@ class ProductRecommender
     }
 
     // Detects a named catalog material so results can be locked to it — checks "kraft paper" before plain "paper" so the more specific one wins.
-    protected function detectMaterialHint(string $msg): ?string
+    public function detectMaterialHint(string $msg): ?string
     {
         $msg = strtolower($msg);
 
