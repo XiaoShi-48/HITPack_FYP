@@ -1,0 +1,54 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Some Other Business — Plain PHP Website (simulated)</title>
+<style>
+    body {
+        margin: 0;
+        font-family: Arial, Helvetica, sans-serif;
+        background: #f4f2ee;
+        color: #333;
+    }
+    header {
+        background: #2b3a4a;
+        color: #fff;
+        padding: 1.2rem 2rem;
+        font-size: 1.3rem;
+        font-weight: bold;
+    }
+    main {
+        max-width: 800px;
+        margin: 3rem auto;
+        padding: 0 1.5rem;
+        line-height: 1.6;
+    }
+    .badge {
+        display: inline-block;
+        background: #ffe9b3;
+        color: #7a5b00;
+        padding: 0.3rem 0.7rem;
+        border-radius: 4px;
+        font-size: 0.8rem;
+        margin-bottom: 1rem;
+    }
+</style>
+</head>
+<body>
+
+<header>Lecturer's Business — Example Site (plain PHP, no framework)</header>
+
+<main>
+    <span class="badge">This page has ZERO PHP/Laravel code — plain static HTML only</span>
+    <h1>Welcome to our shop</h1>
+    <p>This page simulates a completely unrelated website — imagine it's built with plain PHP,
+    no framework at all. The only thing added to make the AI chat assistant appear is the one
+    script tag at the bottom of this file, pointing back at the HITPack server.</p>
+    <p>Look at the bottom-right corner of this page for the floating chat bubble.</p>
+</main>
+
+<!-- This is the ONLY addition needed on the host site — no backend code, no PHP, nothing else. -->
+<script src="http://localhost:8123/hitpack-widget-loader.js"></script>
+
+</body>
+</html>

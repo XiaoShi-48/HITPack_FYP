@@ -134,3 +134,6 @@ Route::middleware(['auth'])->group(function () {
 Route::get('/chat/history', [ChatController::class, 'history']);
 Route::post('/chat', [ChatController::class, 'handle']);
 Route::post('/chat/clear', [ChatController::class, 'clear']);
+
+// Standalone chat widget page, embeddable in an iframe on another website (Tier 3 embed).
+Route::get('/chat-widget-embed', fn () => view('chat-widget-embed'));
