@@ -24,6 +24,14 @@
     @include('components.chat-widget')
 
     <script>
+        // The shared chat-widget component calls openLoginModal() for the "Log in" quick reply,
+        // which only exists on the full site layout, not here. Open the real login page in a new
+        // tab instead of trying to embed the modal — third-party cookies are increasingly blocked
+        // inside a cross-origin iframe, so logging in on this domain directly is the reliable path.
+        function openLoginModal() {
+            window.open('/login', '_blank');
+        }
+
         // Tells the parent page (via the loader script) to resize the iframe to fit the open
         // window, or shrink back to just the bubble when closed — an iframe can't visually grow
         // past its own box, so the host page has to resize the element itself.
