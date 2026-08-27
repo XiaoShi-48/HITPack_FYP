@@ -130,6 +130,10 @@ Route::middleware(['auth'])->group(function () {
     ->name('profile.update');
 });
 
+// Lightweight endpoint for an external uptime-ping service to keep the Render free-tier instance
+// from sleeping — returns instantly, no database query, so it's cheap to hit every few minutes.
+Route::get('/ping', fn () => response('OK', 200));
+
 //Chat routes
 Route::get('/chat/history', [ChatController::class, 'history']);
 Route::post('/chat', [ChatController::class, 'handle']);
