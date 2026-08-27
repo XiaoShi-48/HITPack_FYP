@@ -2,6 +2,7 @@
 
 namespace App\Services\Chat;
 
+// Answers hardcoded material/biodegradability definitions without an LLM call.
 class KnowledgeResponder
 {
     protected array $topics = [
@@ -25,9 +26,7 @@ class KnowledgeResponder
             'ms' => 'Pembungkusan biodegradasi diperbuat daripada bahan semula jadi dan boleh terurai secara semula jadi dari masa ke masa, mengurangkan sisa pelupusan dan pencemaran plastik berbanding plastik konvensional.',
             'zh' => '环保包装由天然材料制成，会随着时间自然分解，与传统塑料相比可减少垃圾填埋和塑料污染。',
         ],
-        // A skeptical "is this real or just marketing" question got the same flat 'general' definition
-        // as any other biodegradable question — technically accurate but non-responsive to the actual
-        // doubt being raised, which reads as evasive. This answers the skepticism directly instead.
+        // Answers "is this real or just marketing" directly instead of the flat 'general' definition.
         'skepticism' => [
             'en' => "It's genuine, not just marketing — our packaging is made from real plant-based materials (corn starch, bagasse, kraft paper, PLA) that actually break down under composting conditions, unlike conventional plastic. Happy to go into the specifics for any product you're considering.",
             'ms' => 'Ia sebenar, bukan sekadar pemasaran — pembungkusan kami diperbuat daripada bahan berasaskan tumbuhan (kanji jagung, bagasse, kertas kraf, PLA) yang benar-benar terurai di bawah keadaan pengkomposan, tidak seperti plastik konvensional. Saya boleh terangkan lebih lanjut untuk produk tertentu jika perlu.',
@@ -35,6 +34,7 @@ class KnowledgeResponder
         ],
     ];
 
+    // True if this is a plain material/definition question, not browsing or purchase intent.
     public function canAnswer(string $msg): bool
     {
         if (preg_match('/\b(available|availability|stock|in stock|have stock|still available)\b/i', $msg)) {
@@ -54,13 +54,7 @@ class KnowledgeResponder
             || (bool) preg_match('/\b(what material|apa bahan|material.*(made|used)|bahan.*diperbuat)\b/i', $msg);
     }
 
-    /**
-     * Broader trigger than canAnswer() — used to decide whether an
-     * unrecognized question should escalate to the knowledge-cache/Tavily
-     * fallback instead of falling straight into product search. Only for
-     * genuine questions (what/how/why/is/does/vs) that aren't a browsing,
-     * purchase, or availability request — same exclusions as canAnswer().
-     */
+    // Broader than canAnswer() — decides if an unrecognized question escalates to the Tavily fallback.
     public function canAnswerGenerically(string $msg): bool
     {
         if (preg_match('/\b(available|availability|stock|in stock|have stock|still available)\b/i', $msg)) {
@@ -71,17 +65,7 @@ class KnowledgeResponder
             return false;
         }
 
-        // Same idea, non-English browsing/purchase-intent phrasing — the English-only check above missed
-        // Chinese "有...吗" / "有没有" (do you have) and "推荐" (recommend), and Malay "cadang(kan)"
-        // (recommend) / "produk" (products). Found this session that a direct request like "有包装盒吗"
-        // (do you have packaging boxes) fell through to the generic-question check below (it matches the
-        // Chinese question word "吗") and got a false "not found" answer from Tavily instead of an actual
-        // product search, even though HITPack does sell that category.
-        // Category names (cups, containers, bags, trays, utensils) mirror ProductRecommender's own
-        // categoryKeywordMap() — found this session that "你们卖什么产品？" (what products) was already
-        // excluded via "产品" below, but "你们卖什么杯子？" (what cups) named a specific category instead
-        // of the generic word and slipped past this check entirely, misrouting a real product-browse
-        // question into the knowledge/Tavily path.
+        // Non-English browsing/purchase phrasing, including category names, so "你们卖什么杯子？" isn't missed.
         if (
             preg_match('/\b(cadang(?:kan)?|produk|nak\s+beli|hendak\s+beli|ada\s+jual)\b/iu', $msg)
             || preg_match('/有没有|有.{0,6}吗|推荐|产品|商品|杯|容器|托盘|餐具|袋|餐盒|餐盘/u', $msg)
@@ -93,20 +77,12 @@ class KnowledgeResponder
             return false; // a specific product code belongs to the product-lookup path, not knowledge
         }
 
-        // A business self-description ("thinking of opening...", "I run a...") belongs to the business-scenario path, not a live web search — otherwise a question like "what do I need" gets answered with real but off-topic business-permit/registration advice pulled from the web instead of a packaging recommendation.
-        // Also covers a third-person subject ("our stall does economy rice") and a gerund construction
-        // ("started a small business selling kuih") — found this session that neither matched the
-        // original i/we+verb pattern, so a business question phrased this way fell through to this
-        // knowledge/Tavily path instead of the business-scenario recommendation flow.
+        // A business self-description belongs to the business-scenario path, not a live web search.
         if (preg_match('/\b(i\s+(?:own|run|have|operate|sell|manage|do|offer|provide)|we\s+(?:own|run|have|operate|sell|manage|do|offer|provide)|owner|opening\s+a|starting\s+a|my\s+(?:business|shop|stall|store)|our\s+(?:business|shop|stall|store)|business\s+selling|stall\s+selling)\b/i', $msg)) {
             return false;
         }
 
-        // Same idea, non-English ownership/possessive phrasing — the English-only check above missed Malay
-        // "kedai kopi saya" (my coffee shop, no explicit ownership verb, just a possessive noun phrase) and
-        // Chinese equivalents. Found this session that this exact pattern, combined with a common Malay
-        // question word like "apa"/"boleh", fell through to the generic question check below and got
-        // answered by a live web search grounded on an unrelated page instead of the business-scenario flow.
+        // Same idea for non-English ownership phrasing (e.g. Malay "kedai kopi saya" — no ownership verb).
         if (
             preg_match('/\b(saya\s+(?:ada|jual|memiliki|uruskan)|kedai\s+(?:\w+\s+)?saya|gerai\s+(?:\w+\s+)?saya|stor\s+(?:\w+\s+)?saya|perniagaan\s+saya|untuk\s+kedai\s+saya)\b/iu', $msg)
             || preg_match('/我(?:开|卖|经营)|我的(?:.{0,6}?)(?:店|摊|生意)/u', $msg)
@@ -114,12 +90,7 @@ class KnowledgeResponder
             return false;
         }
 
-        // "I don't know, what do you have?" is answering an open product clarification (size, capacity,
-        // etc.) by asking to see the available options — not a genuine educational question — even
-        // though it contains "what", which would otherwise match the generic trigger below. Found this
-        // session that this exact phrasing hijacked a container-size follow-up into the knowledge/Tavily
-        // path entirely, bypassing product search that had already correctly resolved category and
-        // compartment from earlier in the conversation.
+        // "I don't know, what do you have?" is a product clarification, not an educational question.
         if (
             preg_match('/\b(don\'?t know|not sure|no idea)\b/i', $msg)
             && preg_match('/\bwhat\b.*\b(do you have|you have|options|available|sizes?)\b/i', $msg)
@@ -127,11 +98,7 @@ class KnowledgeResponder
             return false;
         }
 
-        // Broader version of the same problem — ANY question about available sizes (e.g. "what is the
-        // biggest size you have for cup?", "what sizes do you offer?") is a catalog/product question,
-        // not an educational one, even without the "don't know" phrasing above. Found this session that
-        // this kept hijacking a direct size-availability question into the knowledge/Tavily path,
-        // bypassing product search (and the biggest/smallest/medium size-tier handling) entirely.
+        // Broader version — any available-sizes question is a catalog question, not educational.
         if (
             preg_match('/\bsizes?\b/i', $msg)
             && (
@@ -144,10 +111,7 @@ class KnowledgeResponder
             return false;
         }
 
-        // Found this session that this check only recognized English question words, silently
-        // excluding genuine Malay/Chinese knowledge questions from ever reaching the Tavily/cache path
-        // — they'd still get answered (by the general LLM pipeline), just never cached, so every repeat
-        // of the same non-English question paid the full search+LLM cost again.
+        // Malay/Chinese words included too, so non-English questions get cached, not just answered.
         $hasQuestionWord = (bool) preg_match(
             '/\b(what|how|why|is|does|can|explain|difference between|vs|apa|kenapa|mengapa|bagaimana|macam\s*mana|boleh|adakah|bolehkah)\b/i',
             $msg
@@ -161,6 +125,7 @@ class KnowledgeResponder
         return $hasQuestionWord || $hasChineseQuestionWord;
     }
 
+    // Returns the localized definition text for whichever topic the message resolves to.
     public function answer(string $lang, string $msg = ''): string
     {
         $topic = $this->detectTopic($msg);
@@ -168,9 +133,7 @@ class KnowledgeResponder
         return $this->topics[$topic][$lang] ?? $this->topics[$topic]['en'];
     }
 
-    // Exposes which topic answer() will use, so the caller can decide whether to attach real matching
-    // products alongside the definition (only makes sense for topics with a literal, exact material name
-    // to search by — see OpenRouterService).
+    // Exposes which topic answer() will use, so the caller can decide whether to attach matching products.
     public function topicFor(string $msg): string
     {
         return $this->detectTopic($msg);
@@ -180,8 +143,7 @@ class KnowledgeResponder
     {
         $msg = strtolower($msg);
 
-        // Checked first — a skeptical "is this real or just marketing" question needs a direct answer
-        // to that doubt, not the flat material definition 'general' gives further down.
+        // Checked first — a skeptical question needs a direct answer, not the flat 'general' definition.
         if ($this->isSkepticalQuestion($msg)) {
             return 'skepticism';
         }

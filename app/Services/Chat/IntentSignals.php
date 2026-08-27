@@ -2,6 +2,7 @@
 
 namespace App\Services\Chat;
 
+// Immutable bundle of parsed signals from a single user message.
 final class IntentSignals
 {
     public function __construct(

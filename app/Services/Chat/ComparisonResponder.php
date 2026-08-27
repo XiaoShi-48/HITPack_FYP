@@ -2,22 +2,10 @@
 
 namespace App\Services\Chat;
 
-/**
- * Handles the "Compare these products" quick-reply chip. Previously this
- * chip had no dedicated handler and fell through to the generic AI path,
- * where it was treated as a fresh semantic-search query for the literal
- * text "Compare these products" — which matches no real product and
- * produces nothing resembling an actual comparison.
- *
- * This responder needs no AI call: everything it compares (name, code,
- * price, pcs per carton, category, stock) is already sitting in the
- * product cards from the previous turn.
- */
+// Compares products already shown in the previous turn — no AI call needed, everything is already in the product cards.
 class ComparisonResponder
 {
-    /**
-     * @param array $contextProducts Products shown in the most recent assistant turn.
-     */
+    // Builds the side-by-side comparison text for the given products.
     public function respond(array $contextProducts, string $lang): array
     {
         if (count($contextProducts) < 2) {
@@ -49,6 +37,7 @@ class ComparisonResponder
         ];
     }
 
+    // Formats one product as a single comparison bullet line.
     protected function line(array $p, string $lang): string
     {
         $name = $p['name'] ?? 'Unknown';

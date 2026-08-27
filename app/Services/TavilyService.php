@@ -39,8 +39,6 @@ class TavilyService
             }
 
             $body = $response->json();
-
-            // Tavily's own synthesized answer is the most useful string to hand the LLM — fall back to stitching snippets if it didn't return one.
             $content = $body['answer'] ?? null;
             $source = $body['results'][0]['url'] ?? null;
 

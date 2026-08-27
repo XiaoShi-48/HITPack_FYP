@@ -7,8 +7,7 @@ use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 
-// Tracks OpenRouter free-tier quota/outage state 
-// so a known-bad model isn't retried on every message.
+// Tracks OpenRouter free-tier quota/outage state so a known-bad model isn't retried on every message.
 class OpenRouterRateLimiter
 {
     protected const CACHE_KEY = 'openrouter:free_tier_exhausted_until';
@@ -56,8 +55,7 @@ class OpenRouterRateLimiter
 
     protected const CREDIT_CACHE_KEY = 'openrouter:credit_remaining';
 
-    // Checks if enough paid credit remains to use the fallback. Cached for 5 minutes,
-    // and fails closed (blocks paid) if the balance can't be confirmed.
+    // Checks if enough paid credit remains, cached for 5 minutes, fails closed if the balance can't be confirmed.
     public function paidFallbackAvailable(string $apiKey, float $minRemaining): bool
     {
         $remaining = Cache::remember(self::CREDIT_CACHE_KEY, 300, function () use ($apiKey) {

@@ -10,18 +10,15 @@ class ProductRecommender
 
     public function recommend(string $msg, array $filters = []): array
     {
-        // Detected up front so it can override the final ranking below — otherwise the top-3-by-similarity truncation happens before any price sort runs, and the true cheapest item can get cut before it's ever considered.
+        // Detected up front so the price sort below runs before the top-3 truncation cuts the true cheapest item.
         $isAskingCheapest = IntentClassifier::isCheapestQuery($msg);
 
-        // Same idea for "the biggest/smallest/medium size you have" — otherwise the true
-        // largest/smallest/middle item can rank low on similarity and get cut before the size sort below
-        // ever sees it, same as cheapest's problem. Medium needs the full size spread in the pool to
-        // find an accurate middle, not just whichever 15 happened to rank highest on similarity.
+        // Same idea for biggest/smallest/medium — the true extreme/middle item could rank low on similarity and get cut early.
         $isAskingBiggest = IntentClassifier::isBiggestQuery($msg);
         $isAskingSmallest = IntentClassifier::isSmallestQuery($msg);
         $isAskingMedium = IntentClassifier::isMediumQuery($msg);
 
-        // 1. Determine Search Context Query — trust IntentExtractor's search_term over mixing it back with the whole sentence.
+        // Trust IntentExtractor's search_term over the whole message.
         if (!empty($filters['search_term'])) {
             $searchQuery = $filters['search_term'];
         } else {
@@ -29,7 +26,7 @@ class ProductRecommender
         }
 
         try {
-            // Widen the pool for "cheapest"/"biggest"/"smallest"/"medium" so a genuinely cheap, large, small, or middling but less-similar item still gets considered.
+            // Widen the pool for cheapest/biggest/smallest/medium so a less-similar but genuine match still gets considered.
             $products = $this->supabase->semanticSearch($searchQuery, ($isAskingCheapest || $isAskingBiggest || $isAskingSmallest || $isAskingMedium) ? 40 : 15, 1);
         } catch (\Throwable $e) {
             \Log::error('ProductRecommender: semanticSearch failed', [
@@ -39,47 +36,35 @@ class ProductRecommender
             return [];
         }
 
-        // 2. Category Locking (Prefer LLM Category over old hardcoded keyword map) — runs BEFORE
-        // the price filter below, since category is the harder constraint. Found this session that
-        // filtering by price FIRST could eliminate every product in the requested category (e.g. no
-        // cup exists under RM50, since the cheapest one is RM145), leaving category-locking nothing
-        // to lock onto — it then silently fell back to unfiltered results, showing an unrelated but
-        // cheap Carry Bag while the reply text still confidently called it a "16oz cup".
+        // Category Locking - runs before price, since category is the harder constraint.
         $categoryHint = null;
         if (!empty($filters['categories']) && is_array($filters['categories'])) {
-            // First category extracted by LLM IntentExtractor
-            $categoryHint = $filters['categories'][0] ?? null;
+            $categoryHint = $filters['categories'][0] ?? null; // LLM-extracted category
         } else {
-            // Fallback to keyword matching if LLM didn't specify a category
-            $categoryHint = $this->detectCategoryHint($msg);
+            $categoryHint = $this->detectCategoryHint($msg); // fallback: keyword match
         }
 
         if ($categoryHint) {
             $locked = array_filter($products, fn($p) => strtolower($p['category']) === strtolower($categoryHint));
             if (!empty($locked)) {
-                $products = $locked;
+                $products = $locked; // keep only the matching category
             }
         }
 
-        // 3. Price Filter (Deterministic Rule) — softer than category: if nothing in the
-        // (already category-locked) pool fits the stated budget, keep the category-correct
-        // results anyway rather than falling through to a cheaper item in the wrong category.
+        // Price Filter - keeps the category-locked pool if nothing fits the budget.
         if (isset($filters['price_max']) && is_numeric($filters['price_max'])) {
             $priceFiltered = array_filter($products, fn($p) => $p['price'] <= $filters['price_max']);
             if (!empty($priceFiltered)) {
-                $products = $priceFiltered;
+                $products = $priceFiltered; // budget met, use the filtered set
             } else {
-                // Nothing in the category-locked pool meets the stated budget — tag the pool so
-                // buildPriceExceedsNote() can tell the customer honestly instead of the reply text
-                // claiming the shown (over-budget) product "fits your request".
                 foreach ($products as &$p) {
-                    $p['_priceExceedsRequested'] = (float) $filters['price_max'];
+                    $p['_priceExceedsRequested'] = (float) $filters['price_max']; // flag for an honest reply
                 }
                 unset($p);
             }
         }
 
-        // 3b. Material Locking — a different-material product (e.g. paper bowl) can still rank for "bagasse container", since embedding similarity doesn't guarantee material match.
+        // Material Locking — embedding similarity doesn't guarantee material match (e.g. a paper bowl ranking for "bagasse container").
         $materialHint = $this->detectMaterialHint($msg);
         if ($materialHint) {
             $materialLocked = array_filter($products, fn ($p) => str_contains(strtolower($p['name']), $materialHint));
@@ -118,10 +103,10 @@ class ProductRecommender
             $products = $this->filterByCompartmentCount($products, $msg);
         }
 
-        // 6. Size Filtering (size_oz, size_ml, size_mm) — Target exact or slightly larger size
+        // Size Filtering — targets an exact or slightly larger size.
         $products = $this->filterBySize($products, $filters);
 
-        // 6b. Hide out-of-stock items — skipped only if it would empty the result entirely, so a fully out-of-stock category still shows something.
+        // Hide out-of-stock items, unless that would empty the results entirely.
         $inStock = array_filter($products, fn ($p) => (int) ($p['stock_quantity'] ?? 0) > 0);
         if (!empty($inStock)) {
             $products = $inStock;
@@ -149,24 +134,17 @@ class ProductRecommender
             });
         }
         
-        // 7. Similarity threshold drop when no category lock — skipped when a budget was given without
-        // a category (e.g. "budget rm500 je apa boleh dapat"). A price ceiling is already a real,
-        // explicit constraint on its own; found this session that also requiring embedding similarity
-        // to a category-less, low-signal message on top of it was throwing away every candidate and
-        // returning no products at all for a perfectly answerable "what can I get for RM500" question.
+        // Similarity drop skipped when a budget was given without a category — a price ceiling is already a real constraint on its own.
         if (!$categoryHint && !isset($filters['price_max'])) {
             $products = array_filter($products, fn($p) => ($p['similarity'] ?? 0) >= 0.35);
         }
 
-        // Rank by price for "cheapest" — must happen before the top-3 slice below, or the true cheapest item is already gone.
-        if ($isAskingCheapest) {
+        // Rank by price for "cheapest", or when the honesty note is about to cite the cheapest price.
+        if ($isAskingCheapest || isset($products[0]['_priceExceedsRequested'])) {
             $products = collect($products)->sortBy('price')->values()->all();
         }
 
-        // Rank by parsed size (oz/ml, normalized to ml) descending for "the biggest size you have" —
-        // same reasoning as cheapest: must happen before the top-3 slice, or the true largest item is
-        // already gone. Products with no parseable size in their name sink to the bottom rather than
-        // accidentally sorting first.
+        // Rank by parsed size descending for "biggest" — must happen before the top-3 slice. Unparseable sizes sink to the bottom.
         if ($isAskingBiggest) {
             $products = collect($products)
                 ->sortByDesc(fn ($p) => $this->extractSizeMlFromName($p['name'] ?? '') ?? -1)
@@ -174,8 +152,7 @@ class ProductRecommender
                 ->all();
         }
 
-        // Mirror of the biggest sort above, ascending — unparseable sizes sink to the bottom via
-        // PHP_INT_MAX instead of floating to the top the way -1 would in an ascending sort.
+        // Mirror of the biggest sort, ascending — PHP_INT_MAX keeps unparseable sizes at the bottom.
         if ($isAskingSmallest) {
             $products = collect($products)
                 ->sortBy(fn ($p) => $this->extractSizeMlFromName($p['name'] ?? '') ?? PHP_INT_MAX)
@@ -183,9 +160,7 @@ class ProductRecommender
                 ->all();
         }
 
-        // "Medium" isn't an extreme like biggest/smallest — it's the middle tier, so rank by distance
-        // from the median parseable size instead of sorting to one end. Products with no parseable size
-        // are excluded from the median calculation and sink to the bottom (arbitrarily "far" from it).
+        // "Medium" ranks by distance from the median size, not an extreme end. Unparseable sizes sink to the bottom.
         if ($isAskingMedium) {
             $sizes = array_values(array_filter(array_map(
                 fn ($p) => $this->extractSizeMlFromName($p['name'] ?? ''),
@@ -204,15 +179,7 @@ class ProductRecommender
             }
         }
 
-        // Last-resort fallback for a price-only request (e.g. "budget rm500 je apa boleh dapat") that
-        // still came up empty after everything above. Found this session that IntentExtractor's own
-        // category/search-term guess is unstable for this kind of vague phrasing — it inconsistently
-        // invents a category on some runs and not others, and either way can squeeze the semantic-search
-        // result down to nothing even though plenty of catalog items are within budget. Deliberately not
-        // gated on categoryHint/filters['categories'] — tried that, but the model's occasional spurious
-        // category guess on this exact same vague message kept blocking the rescue. Bypasses semantic
-        // search entirely and pulls directly by price, so a genuinely answerable "what can I get for
-        // RM500" question never comes back empty just because the classifier had an off run.
+        // Last-resort fallback for a price-only request still empty — bypasses semantic search, pulls directly by price.
         if (empty($products) && isset($filters['price_max']) && is_numeric($filters['price_max'])) {
             $products = $this->supabase->getProducts(3, [
                 'price_max' => $filters['price_max'],
@@ -261,7 +228,7 @@ class ProductRecommender
                 continue;
             }
 
-            // Prefer not downsizing, but a close smaller size still beats showing every size unfiltered — e.g. "500ml" should surface the closest 16oz (~480ml) cup, not every cup in stock.
+            // Prefer not downsizing, but a close smaller size beats showing every size unfiltered.
             $p['_downsized'] = $productVolumeMl < $targetVolumeMl;
             $p['_distance'] = abs($productVolumeMl - $targetVolumeMl);
             $matched[] = $p;
@@ -283,9 +250,7 @@ class ProductRecommender
             return $a['_distance'] <=> $b['_distance'];
         });
 
-        // Keep only the closest size tier (e.g. all exact 16oz matches, or if none exist, all
-        // products at the single nearest distance) — sorting alone left every parseable size in
-        // the results, so "16oz cups" was also returning 8oz/12oz cups ranked lower but still shown.
+        // Keep only the closest size tier — sorting alone still left every parseable size in the results.
         return $this->keepClosestSizeTier($matched);
     }
 
@@ -353,18 +318,13 @@ class ProductRecommender
 
     protected function categoryKeywordMatches(string $keyword, string $msg): bool
     {
-        // Latin keywords need a word boundary or "air" (water/drink) false-matches inside "hair", "chair", "repair"; allow a trailing s/es for plurals ("cups", "boxes"). CJK has no such boundary concept, so substring match stays fine there.
+        // Latin keywords need a word boundary, or "air" false-matches inside "hair"/"chair". CJK has no such boundary, substring match is fine there.
         return ctype_alpha($keyword)
             ? (bool) preg_match('/\b' . preg_quote($keyword, '/') . '(?:es|s)?\b/', $msg)
             : str_contains($msg, $keyword);
     }
 
-    // "Sauce cup" is catalogued under Containers, not Cups (see the sauce-cup upsell block in
-    // OpenRouterService, which already hardcodes 'categories' => ['Containers'] for exactly this
-    // reason) — but the generic keyword map below matches "cup" on its own and would otherwise
-    // misroute "compare 2oz and 4oz sauce cup" into the drink-cup category, where those sizes don't
-    // exist at all, producing a nonsense "our smallest is 8oz" reply about the wrong product line
-    // entirely. Checked before the generic map so "sauce" in front of "cup" always wins.
+    // "Sauce cup" is under Containers, not Cups — the generic map would misroute it into drink-cups. Checked first.
     protected function isSauceCupMessage(string $msg): bool
     {
         return (bool) preg_match('/\bsauce\s*cups?\b/i', $msg)
@@ -372,7 +332,7 @@ class ProductRecommender
             || str_contains($msg, '酱料杯') || str_contains($msg, '蘸酱杯') || str_contains($msg, '酱杯');
     }
 
-    // A category + explicit quantity (e.g. "need bowls for 300 pax") is a direct product request, not a business description. "orang" = Malay for "people".
+    // A category + explicit quantity (e.g. "bowls for 300 pax") is a direct request, not a business description.
     public function isDirectCategoryRequest(string $message): bool
     {
         return $this->detectCategoryHint($message) !== null
@@ -432,8 +392,7 @@ class ProductRecommender
         return null;
     }
 
-    // skip a keyword match preceded by a negation word so the loop falls through to the requested category.
-    // e.g.: "never mind, containers not cups"
+    // Skips a keyword match preceded by negation (e.g. "containers not cups") so the loop falls through.
     protected function isNegatedKeyword(string $keyword, string $msg): bool
     {
         if (!ctype_alpha($keyword)) {
@@ -446,9 +405,7 @@ class ProductRecommender
         );
     }
 
-    // Unlike detectCategoryHint() (first match only), returns every distinct category named in the
-    // message — needed to recognize a compound request like "containers... and cup..." as naming TWO
-    // categories, not just the first one found.
+    // Unlike detectCategoryHint() (first match only), returns every distinct category named, for compound requests like "containers and cups".
     public function detectAllCategoryHints(string $msg): array
     {
         $msg = strtolower($msg);
@@ -502,28 +459,18 @@ class ProductRecommender
         $lidIntent  = (bool) preg_match('/\b(lids?|penutup|covers?|tutup)\b/', $msg) || str_contains($msg, '盖');
         $trayIntent = (bool) preg_match('/\b(trays?|dulang|carriers?)\b/', $msg) || str_contains($msg, '托盘') || str_contains($msg, '餐盘');
 
-        // A lid/cover mention preceded by a negation word within a few words means the customer wants
-        // to EXCLUDE lidded items ("nothing with a lid", "no lid", "without a cover") — found this
-        // session that this was previously indistinguishable from $lidIntent above, which inverted the
-        // filter to show ONLY lidded products, the exact opposite of what was asked.
+        // A negated lid mention (e.g. "no lid") excludes lidded items — previously indistinguishable from $lidIntent, which inverted the filter.
         $lidExcluded = (bool) preg_match(
             '/\b(no|not|without|nothing\s+with(?:\s+a)?|don\'?t\s+(?:want|need)(?:\s+a)?|excluding|tiada|tanpa)\b[^.!?]{0,20}\b(lids?|covers?|penutup|tutup)\b/i',
             $msg
         );
 
-        // Plain "cups" with no lid/cover mentioned — exclude lid/cover accessory items. Split out from
-        // the tray/carrier exclusion below (previously bundled under one "!$lidIntent && !$trayIntent"
-        // condition) — a lid is never a valid substitute for "cup" regardless of whether trays are ALSO
-        // being discussed elsewhere (e.g. a combined "cups and trays" café conversation), but found this
-        // session that requiring !$trayIntent here let a "Cold Cup Lid" rank ahead of the actual cup in
-        // exactly that combined scenario.
+        // Plain "cups" with no lid mentioned — exclude lid/cover items. A lid is never a valid cup substitute.
         if ($cupIntent && !$lidIntent) {
             $products = array_filter($products, fn ($p) => !$this->isGenuineLidOrCoverProduct($p['name']));
         }
 
-        // Separately, exclude tray/carrier-named items from a cup search only when trays aren't ALSO
-        // wanted — unlike lids, a joint "cups and trays" request is a real, valid combined intent, so
-        // tray products shouldn't be stripped out of contention entirely in that case.
+        // Excludes tray items from a cup search only when trays aren't also wanted — unlike lids, a combined request is valid.
         if ($cupIntent && !$trayIntent) {
             $products = array_filter($products, function ($p) {
                 $name = strtolower($p['name']);
@@ -557,11 +504,7 @@ class ProductRecommender
         return $products;
     }
 
-    // A product is a genuine lid/cover SKU only if "lid"/"cover" appears WITHOUT an immediately
-    // preceding negation — "Cornstarch Cold Cup Lid" is a real lid product, but "Bio Bagasse Cup
-    // Without Lid" is a cup describing what it does NOT include. Plain substring matching on product
-    // names can't tell these apart, which excluded a genuine exact-size cup match from its own search
-    // results this session; shared by every lid/cover check in excludeByIntent() above.
+    // A genuine lid/cover SKU has "lid"/"cover" without a preceding negation (e.g. "Cup Without Lid" is a cup, not a lid).
     protected function isGenuineLidOrCoverProduct(string $name): bool
     {
         $name = strtolower($name);
@@ -572,8 +515,7 @@ class ProductRecommender
         return $isLid || $isCover;
     }
 
-    // Normalizes a product name's oz/ml size to ml, for the "biggest size" sort above — same
-    // conversion (1oz = 30ml) used everywhere else in this class so results stay consistent.
+    // Normalizes a product name's oz/ml size to ml (1oz = 30ml), same conversion used everywhere in this class.
     protected function extractSizeMlFromName(string $name): ?int
     {
         $name = strtolower($name);
@@ -589,8 +531,7 @@ class ProductRecommender
         return null;
     }
 
-    // Plain median, computed directly rather than relying on a Collection helper that may not exist
-    // across Laravel versions — used to find the "medium" size tier.
+    // Plain median, computed directly since a Collection helper may not exist across Laravel versions.
     protected function medianOf(array $numbers): float
     {
         sort($numbers);
@@ -602,7 +543,7 @@ class ProductRecommender
             : $numbers[$mid];
     }
 
-    // Strips oz/ml/mm numbers AND the word "cup" from search text, since the word alone still biases a non-Cups category search toward cup-shaped items even with the numeric filter removed.
+    // Strips oz/ml/mm numbers and the word "cup" from search text — "cup" alone still biases non-Cups searches.
     public function stripCupLanguage(string $text): string
     {
         $text = preg_replace('/\b\d+\s*(oz|ml|mm)\b/i', '', $text);
@@ -678,7 +619,7 @@ class ProductRecommender
             $filters['price_max'] = (int) $m[1];
         }
 
-        // A message naming 2+ distinct sizes of the same unit (e.g. "compare 2oz and 4oz") wants both shown, not collapsed down to whichever this regex matches first.
+        // 2+ distinct sizes of the same unit (e.g. "compare 2oz and 4oz") want both shown, not just the first match.
         preg_match_all('/(\d+)\s*ml\b/i', strtolower($message), $mlMatches);
         $hasMultipleMlInMessage = count(array_unique($mlMatches[1] ?? [])) >= 2;
 
@@ -703,7 +644,7 @@ class ProductRecommender
         return $filters;
     }
 
-    // Fires when a downsize was needed because nothing met the requested size — tells the customer our largest instead of silently substituting. Skipped within a 30ml tolerance, since that's the same real-world size once rounding is accounted for.
+    // Fires when nothing met the requested size — tells the customer honestly instead of silently substituting. Skips within 30ml tolerance.
     public function buildSizeExceedsNote(array $products, string $lang): ?string
     {
         if (empty($products) || empty($products[0]['_downsized'])) {
@@ -727,7 +668,7 @@ class ProductRecommender
         };
     }
 
-    // Mirror image of buildSizeExceedsNote() — fires when the closest match had to be sized UP instead of down (e.g. "5oz" -> our smallest is 8oz), a gap neither of the other two notes catches. Same 30ml tolerance.
+    // Mirror of buildSizeExceedsNote() — fires when the closest match had to size UP instead of down. Same 30ml tolerance.
     public function buildSizeUndersizedNote(array $products, string $lang): ?string
     {
         if (empty($products) || !array_key_exists('_downsized', $products[0]) || $products[0]['_downsized'] !== false) {
@@ -751,7 +692,7 @@ class ProductRecommender
         };
     }
 
-    // Fires when the stated size was converted to our catalog's unit (e.g. "500ml" -> our 16oz cup) — states the conversion as fact instead of leaving it to the LLM's inconsistent narrative.
+    // States a size conversion as fact (e.g. "500ml" -> our 16oz), instead of leaving it to the LLM's narrative.
     public function buildSizeConvertedNote(int|float $fromMl, int|float $toOz, string $lang): string
     {
         return match ($lang) {
@@ -761,10 +702,7 @@ class ProductRecommender
         };
     }
 
-    // Fires when nothing in the category-locked pool met the stated price ceiling, so the price
-    // filter (see recommend() step 3) fell back to showing over-budget results instead of an empty
-    // set — tells the customer honestly instead of the reply text claiming the shown price "fits
-    // your request". Mirrors buildSizeExceedsNote()'s pattern of reading metadata tagged during filtering.
+    // Fires when nothing met the stated budget and the price filter fell back to over-budget results — states that honestly.
     public function buildPriceExceedsNote(array $products, string $lang): ?string
     {
         if (empty($products) || !isset($products[0]['_priceExceedsRequested'])) {

@@ -2,15 +2,15 @@
 
 namespace App\Services\Chat;
 
+// Parses a raw message into the IntentSignals a responder cascade branches on.
 class IntentClassifier
 {
+    // Scans the message once for every intent signal and returns them as one bundle.
     public function classify(string $message, ?string $fallbackLang = null): IntentSignals
     {
         $lower = strtolower($message);
 
-        // "orang" is Malay for "person/people" (e.g. "4000 orang") — found this session that its absence
-        // here broke carton-math continuation for a natural Malay pax phrasing that has no space before
-        // the unit ("4000orang"), unlike its recognized English equivalent "4000 people/pax".
+        // "orang" is Malay for "person/people" — no space before the unit (e.g. "4000orang").
         $hasQuantity = (bool) preg_match(
             '/(\d+)\s*(pcs|pieces|pax|people|person|orang|kotak|carton|ctn)\b/i',
             $lower
@@ -33,10 +33,21 @@ class IntentClassifier
             $lower
         ) || (bool) preg_match('/(要买|加入购物车|下单|购买|结账)/u', $message);
 
-        // Starts with a clear affirmation word AND stays short — catches "yes go ahead"/"ok then"/"sure thing" that an exact-match list misses, without misfiring on a longer reply that merely opens with "yes" before adding new substance (e.g. "yes but I also need containers").
+        // Exact-match whitelist for a bare "yes"/"ok" reply — a prior prefix regex misfired on "yes I like that one".
         $trimmed = trim($lower);
-        $isAffirmation = (bool) preg_match('/^(yes|yup|ok(?:ay)?|boleh|ya|sure|好的?|可以)\b/u', $trimmed)
-            && mb_strlen($trimmed) <= 20;
+        $affirmationWhitelist = [
+            'yes', 'yeah', 'yep', 'yup', 'ok', 'okay', 'sure',
+            'yes go ahead', 'go ahead', 'ok then', 'okay then', 'sure thing',
+            'boleh', 'ya', 'ye', 'boleh lah',
+            '好的', '好', '可以',
+        ];
+
+        // Also allows an affirmation word + explicit quantity/code (e.g. "yes add 3 cartons").
+        $isAffirmation = in_array($trimmed, $affirmationWhitelist, true)
+            || (bool) preg_match(
+                '/^(?:yes|yup|ok(?:ay)?|boleh|ya|sure|好的?|可以)\b[\s,]*(?:add(?:ing)?\s+)?(?:\d+\s*(?:cartons?|ctns?|ctn|karton|箱)|[a-z]{2,}-[a-z0-9]+-\d+)\s*$/iu',
+                $trimmed
+            );
 
         $isAskingCheapest = self::isCheapestQuery($lower);
 
@@ -66,36 +77,25 @@ class IntentClassifier
         return (bool) preg_match('/\b(cheapest|cheap|lowest price|harga murah|paling murah)\b/i', $message);
     }
 
-    // Same idea as isCheapestQuery() — "compare all your cup options" / "which is most cost-effective"
-    // is already asking about the whole category, not one specific SKU, so it's self-sufficient too.
-    // Found this session that needsCupSizeClarification() had no exception for this case either (only
-    // cheapest/biggest/smallest/medium), so it kept asking "what size do you need?" after a request
-    // that was never about picking one size in the first place.
+    // Asks about the whole category, not one SKU — self-sufficient like isCheapestQuery().
     public static function isCompareAllQuery(string $message): bool
     {
         return (bool) preg_match('/\b(compare|which (?:one|is)|most cost[- ]effective|best value)\b/i', $message);
     }
 
-    // Same idea as isCheapestQuery() — "the biggest size you have" is itself a complete, specific answer
-    // (their largest available size), not a missing detail. Found this session that
-    // needsCupSizeClarification() had an exception for "cheapest" but not this equally self-sufficient
-    // case, so it kept re-asking "what size do you need?" after the customer had already answered.
-    // Includes "large" — the café-style S/M/L size tier is the same request as "biggest" for a catalog
-    // that only carries 3 cup sizes (8/12/16oz): the top tier and "the largest we have" are the same item.
+    // A complete answer on its own, not a missing detail. Includes "large" — same as "biggest" for an 8/12/16oz catalog.
     public static function isBiggestQuery(string $message): bool
     {
         return (bool) preg_match('/\b(biggest|largest|large|maximum|max size|paling besar|terbesar|大杯|最大)\b/iu', $message);
     }
 
-    // Mirror of isBiggestQuery() — "the smallest size you have" / café-style "small" is equally a
-    // complete, specific answer.
+    // Mirror of isBiggestQuery() — "the smallest size you have" / café-style "small" is equally a complete answer.
     public static function isSmallestQuery(string $message): bool
     {
         return (bool) preg_match('/\b(smallest|minimum|small|min size|paling kecil|terkecil|小杯|最小)\b/iu', $message);
     }
 
-    // Café-style "medium" — unlike biggest/smallest (sort to an extreme), this means the middle tier:
-    // for a 3-size catalog (8/12/16oz) that's the one closest to the median size, not top or bottom.
+    // Café-style "medium" — unlike biggest/smallest, this means the middle tier (closest to median size), not an extreme.
     public static function isMediumQuery(string $message): bool
     {
         return (bool) preg_match('/\b(medium|regular size|sederhana|中杯|中等)\b/iu', $message);
@@ -110,26 +110,14 @@ class IntentClassifier
     // "What do you have/sell?" is a request to browse the whole catalog, not a missing detail.
     public static function isBrowseEverythingQuery(string $message): bool
     {
-        // Chinese checked separately via str_contains() rather than inside the \b-wrapped regex above —
-        // \b relies on a word/non-word character transition, and CJK text has no such boundary between
-        // "什么" and whatever follows it immediately with no space (e.g. "你们卖什么产品？"), so embedding
-        // "你们卖什么" inside \b...\b silently never matched. Found this session that this caused a
-        // browse-everything question to be treated as NOT a fresh request, letting a stale, unrelated
-        // product card from an earlier turn leak into the reply instead of a clean category listing.
+        // Chinese checked via str_contains() — \b needs a word boundary CJK text never has.
         return (bool) preg_match(
             '/\b(what (?:do you have|do you sell|products? do you (?:have|offer|sell))|show me everything|apa (?:yang )?(?:awak|kamu) (?:ada|jual))\b/i',
             $message
         ) || str_contains($message, '你们卖什么') || str_contains($message, '你们有什么');
     }
 
-    // RuleResponder answers deterministic single-topic messages (delivery, payment, discount) by
-    // returning immediately on the first match — correct for a single-topic message, but found this
-    // session that a compound message ("show me cups AND do you deliver to Sabah AND how do I pay")
-    // silently dropped every part after whichever topic matched first. Detecting 2+ of these distinct
-    // topics matching the SAME message is a narrow, low-false-positive signal that it's genuinely
-    // compound (a normal single-topic message essentially never matches two of these at once) — in
-    // that case the caller should skip the early-return shortcut and let the full LLM pipeline answer
-    // it instead, since the same delivery/payment facts are already instructed there as a fallback.
+    // True when 2+ topics match — RuleResponder's first-match-wins shortcut would drop the rest.
     public static function isCompoundIntent(string $message): bool
     {
         $matches = 0;

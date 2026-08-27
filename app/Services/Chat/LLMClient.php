@@ -12,14 +12,12 @@ class LLMClient
 {
     public function __construct(protected OpenRouterRateLimiter $rateLimiter) {}
 
+    // Fires the free-tier model pool in parallel, falling back to a paid model if all free models fail.
     public function reply(array $messages, string $apiKey, bool $skipFreeTier = false): ?string
     {
         $baseUrl   = config('openrouter.api.base_url');
 
-        // Skip straight past the free models when we already know they're exhausted, or when this
-        // same request's earlier Intent Extraction call already had to fall back to paid — free tier
-        // failing once is a strong signal it'll fail again a few hundred milliseconds later, so don't
-        // make the customer wait out a second identical timeout in the same turn.
+        // Skip the free tier if it's already known to be exhausted or flaky this request.
         if ($skipFreeTier) {
             Log::info('LLMClient: skipping free tier — intent extraction already needed the paid fallback this request');
         } elseif ($this->rateLimiter->isExhausted()) {
@@ -31,7 +29,8 @@ class LLMClient
             $fallbacks = config('openrouter.models.fallbacks', []);
             $models    = array_unique(array_merge([$primary], $fallbacks));
 
-            // Fire all fallback models at once instead of a sequential waterfall — worst case becomes the slowest single model, not the sum of all timeouts.
+            // Try all free models in parallel, returning the first successful response. 
+            // If all fail, mark them as exhausted so the next call skips straight to paid
             $responses = Http::pool(fn (Pool $pool) => array_map(
                 fn (string $model) => $pool->as($model)->timeout(6)->withHeaders([
                     'Authorization' => 'Bearer ' . $apiKey,
@@ -61,13 +60,11 @@ class LLMClient
                 }
             }
 
-            // Every pooled free model failed this call — remember that briefly so the next
-            // call (this or the next customer message) skips straight to paid instead of
-            // paying the same ~6s timeout tax to rediscover it.
+            // Remember the failure briefly so the next call skips straight to paid.
             $this->rateLimiter->markRecentlyFlaky();
         }
 
-        // Every free model failed (or was already known exhausted) — try the paid safety net, but only if there's still enough account credit left to protect the demo budget.
+        // Paid safety net — only if there's enough account credit left.
         $paidModel = config('openrouter.models.paid_fallback');
 
         if ($paidModel && $this->rateLimiter->paidFallbackAvailable($apiKey, config('openrouter.paid_fallback_min_credit', 4.0))) {
@@ -95,6 +92,7 @@ class LLMClient
         return null;
     }
 
+    // Cleans and validates one model's response, discarding it if it still looks like leaked reasoning.
     protected function processResponse(string $model, mixed $res): ?string
     {
         if (!$res instanceof Response) {
@@ -108,15 +106,9 @@ class LLMClient
             $content = $res->json('choices.0.message.content');
 
             if ($content !== null) {
-            // 1. Strip structural HTML-style reasoning tags if present
-            $content = preg_replace('/<think>.*?<\/think>/is', '', $content);
-
-            // 2. Wipe out raw safety validation logs
-            $content = preg_replace('/(?:User|Response)\s+Safety:\s*\w+/i', '', $content);
-
-            // 3. Clean out un-tagged internal monologues. Broadened from the original "asking for" only —
-            // found this session that "asking if" slipped straight through this exact same class of leak.
-            $content = preg_replace('/^okay,\s+the\s+user\s+is\s+asking\s+(?:for|if|about|whether|to)\b.*?(?:\n|$)/i', '', $content);
+            $content = preg_replace('/<think>.*?<\/think>/is', '', $content); // strip reasoning tags
+            $content = preg_replace('/(?:User|Response)\s+Safety:\s*\w+/i', '', $content); // strip safety-log lines
+            $content = preg_replace('/^okay,\s+the\s+user\s+is\s+asking\s+(?:for|if|about|whether|to)\b.*?(?:\n|$)/i', '', $content); // strip leaked monologue
             $content = preg_replace('/^let\s+me\s+(?:recall|calculate|think|check).*?(?:\n|$)/i', '', $content);
 
             $content = trim($content);
@@ -125,13 +117,21 @@ class LLMClient
                 return null;
             }
 
-            // 4. A reply that OPENS with reasoning-style narration (some free models leak their whole chain-of-thought as content instead of using the reasoning field) usually never reaches a real answer within the token budget — discard it entirely rather than show the customer raw internal deliberation.
-            // A casual filler opener ("Okay,", "Alright,", "So,", "Well,") is stripped first — found this
-            // session that a leaked "Okay, the user is asking if..." slipped past every check above AND
-            // this one, because "Okay, " sitting before "the user is..." broke the ^-anchored match here
-            // too, the exact same root cause defeating both safeguards in one go.
-            $contentForCheck = preg_replace('/^(?:okay|alright|so|well),?\s+/i', '', $content);
-            if (preg_match('/^(we (?:need|must|should)\s+to|the (?:user|customer) (?:is|wants)|according to the\s+\w+\s+rule|let(?:\'s| us)\s+\w|so the\s+\w|since the (?:user|customer)|i (?:need|must|should|have to)\s+to)/i', $contentForCheck)) {
+            // Discard the whole reply if it still reads like internal reasoning after cleanup.
+            $contentForCheck = preg_replace('/^(?:okay|alright|so|well),?\s+/i', '', $content); // strip filler opener first
+
+            // Phrases that signal leaked internal reasoning rather than a real answer.
+            $reasoningPhrases = [
+                'we (?:need|must|should)\s+to',
+                'the (?:user|customer) (?:is|wants)',
+                'according to the\s+\w+\s+rule',
+                "let(?:'s| us)\s+\w",
+                'so the\s+\w',
+                'since the (?:user|customer)',
+                'i (?:need|must|should|have to)\s+to',
+            ];
+
+            if (preg_match('/^(' . implode('|', $reasoningPhrases) . ')/i', $contentForCheck)) {
                 Log::warning("LLMClient: {$model} leaked reasoning as content, discarding");
                 return null;
             }

@@ -46,8 +46,7 @@ class ChatChips
         return self::$chips[$key][$lang] ?? self::$chips[$key]['en'] ?? $key;
     }
 
-    // Returns all 3 language versions of one chip
-    // so a click is recognized in any language.
+    // Returns all 3 language versions of one chip, so a click is recognized in any language.
     public static function variants(string $key): array
     {
         return array_values(self::$chips[$key] ?? []);
@@ -83,8 +82,7 @@ class ChatChips
         };
     }
 
-    // Formats a carton label for display 
-    // e.g. "2 Cartons (1000 pcs)" / "2 Karton (1000 keping)" / "2箱（1000件）".
+    // Formats a carton label for display, e.g. "2 Cartons (1000 pcs)" / "2 Karton (1000 keping)" / "2箱（1000件）".
     public static function cartonLabel(int $cartons, int $pcs, string $lang): string
     {
         return match ($lang) {

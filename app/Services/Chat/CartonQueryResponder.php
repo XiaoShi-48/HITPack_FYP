@@ -12,19 +12,13 @@ class CartonQueryResponder
         protected ProductRecommender $products
     ) {}
 
+    // Routes a carton/quantity question to calculation, affordability, or clarification.
     public function respond(string $msg, string $lang, array $contextProducts = []): ?array
     {
         $msg = preg_replace('/-{2,}/', '-', $msg);
         $msg = preg_replace('/\s{2,}/', ' ', $msg);
 
-        // ── Customer asks a budget question with no single product to calculate against — either no
-        // context at all (e.g. "budget RM500, what can I get?") or 2+ unrelated products left over
-        // from an earlier, different turn (e.g. containers were shown, then the customer asks a fresh
-        // budget question with no stated quantity — logged-in conversations especially can carry stale
-        // context across topics like this, since a new session_id doesn't start a new conversation for
-        // an authenticated account). The affordability branch below only fires with EXACTLY one
-        // existing product, so without this the message fell through to a free-text LLM reply (empty
-        // context) or a confusing generic fallback dragging along the stale products (2+ context).
+        // Budget question with no single product to calculate against — ask for a category.
         if (
             count($contextProducts) !== 1 &&
             preg_match('/\bRM\s*(\d+(?:[.,]\d+)?)\b/i', $msg) &&
@@ -37,20 +31,15 @@ class CartonQueryResponder
                     default => 'Sure! What type of packaging are you looking for? (cups, containers, bags, trays, or utensils)',
                 },
                 'resolved' => null,
-                // Signals ChatController to drop whatever stale products were left over from an earlier,
-                // unrelated turn instead of attaching them to this fresh clarifying question.
+                // Tells ChatController to drop the stale products.
                 'reset_context' => true,
             ];
         }
 
-        // ── Customer asks "How many pieces are in ONE carton?" ──
+        // "How many pieces are in ONE carton?"
         if (
             count($contextProducts) === 1 &&
-            // No RM figure present — a budget/affordability question like "how many cartons can I
-            // get with RM500?" must never be read as this FAQ, it belongs to the affordability branch
-            // below instead. Found this session that the old "how many...carton" pattern matched that
-            // phrasing too, since it had no such exclusion and no requirement that "pieces/pcs" (not
-            // just "cartons") is what's actually being asked "how many" of.
+            // Excludes budget questions — those belong to the affordability branch below.
             !preg_match('/\bRM\s*\d/i', $msg) &&
             preg_match(
                 '/(pcs\s*per\s*carton|pieces?\s*per\s*carton|carton\s*size|per\s*carton|each\s*carton|how\s+many\s+(?:pcs|pieces)\b.{0,20}\b(?:carton|box)|pieces?.*carton|pcs.*carton|per\s+box|each\s+box|每箱|一箱|每箱几件|每箱多少件|每盒|setiap\s*karton|satu\s*karton)/i',
@@ -74,11 +63,7 @@ class CartonQueryResponder
             ];
         }
 
-        // ── Customer asks "how many cartons can I get with RM500?" (budget affordability) ── must
-        // run before the bare-number fallbacks below, which would otherwise misread the "500" in
-        // "RM500" as a piece quantity and answer a completely different question — found this session
-        // that "berapa karton boleh dapat dengan RM500?" got read as "500 pieces needed", producing a
-        // nonsense "you need 1 carton" answer instead of an actual affordability calculation.
+        // Budget affordability — must run before bare-number fallbacks misread "RM500" as a quantity.
         if (
             count($contextProducts) === 1 &&
             !empty($contextProducts[0]['code']) &&
@@ -137,8 +122,7 @@ class CartonQueryResponder
             }
         }
 
-        // ── Customer says "2 cartons" with 2+ products in context and no code named — can't tell
-        // which one this applies to, so ask instead of silently dropping the quantity or guessing.
+        // "2 cartons" with 2+ products in context and no code named — ask which one instead of guessing.
         if (
             count($contextProducts) > 1 &&
             preg_match('/(\d+)\s*(cartons?|ctns?|ctn|karton|箱)/i', $msg, $m) &&
@@ -157,14 +141,14 @@ class CartonQueryResponder
             ];
         }
 
-        // ── Customer says "2 cartons" ──
+        // "2 cartons" with exactly one product in context.
         if (
             count($contextProducts) === 1 &&
             preg_match('/(\d+)\s*(cartons?|ctns?|ctn|karton|箱)/i', $msg, $m)
         ) {
             $product = $contextProducts[0];
 
-            // A different code than the lone context product means trust the typed code, not the stale context.
+            // A typed code overrides the stale context product.
             if (preg_match('/\b([A-Z]{2,}-[A-Z0-9]+-\d+)\b/i', $msg, $codeMatch)) {
                 $typedCode = strtoupper($codeMatch[1]);
                 if ($typedCode !== strtoupper($product['code'] ?? '')) {
@@ -179,7 +163,7 @@ class CartonQueryResponder
             $pcsPerCarton = (int) ($product['pcs_per_ctn'] ?? 0);
             $stock = (int) ($product['stock_quantity'] ?? 0);
 
-            // stock_quantity is stored in cartons (see CartService), so compare against cartons requested, not total pieces.
+            // stock_quantity is stored in cartons — compare cartons, not pieces.
             $totalPieces = $cartons * $pcsPerCarton;
             $enoughStock = $stock >= $cartons;
 
@@ -205,18 +189,14 @@ class CartonQueryResponder
             ];
         }
 
-        // ── Detect carton intent ──
         $hasCartonIntent = (bool) preg_match('/\b(cartons?|ctns?|ctn|karton|箱)\b/i', $msg);
 
         if (!$hasCartonIntent) {
-            // No "carton" word, but a bare pcs/pax/units quantity with exactly one product in context is still a carton-calculation request —
-            // unless the message names a different category (e.g. "need bowls" while a cup is in context), which means it's a new search, not a quantity for the old product.
+            // A bare quantity with one product in context is still a calculation request, unless a new category is named.
             if (
                 count($contextProducts) === 1 &&
                 !empty($contextProducts[0]['code']) &&
-                // "orang" is Malay for "person/people" (e.g. "4000orang") — without it, a natural Malay
-                // pax phrasing fell through to the general chat flow instead of resolving against the
-                // single product already in context, unlike its English equivalent "4000 pax/people".
+                // "orang" is Malay for "person/people", same role as "pax".
                 preg_match('/(\d+)\s*(pcs|pieces|units|pax|orang)\b/i', $msg, $qm)
             ) {
                 $categoryHint = $this->products->detectCategoryHint($msg);
@@ -233,13 +213,7 @@ class CartonQueryResponder
                 );
             }
 
-            // No "carton" word, but the message itself names an explicit product code AND a bare piece
-            // quantity (e.g. "HIT-CUP-009 10000 pieces") — found this session that this fell all the way
-            // through to a free-text LLM reply instead of a deterministic carton calculation, because
-            // this branch previously only recognized a bare quantity via an EXISTING context product,
-            // never a fresh explicit code named in the current message. The LLM's own improvised
-            // response then told the customer to type an exact command syntax that didn't even parse
-            // correctly when tried — this closes that gap at the source.
+            // Explicit code + bare quantity in the same message, no "carton" word.
             if (preg_match('/\b([A-Z]{2,}-[A-Z0-9]+-\d+)\b/i', $msg, $codeMatch)) {
                 $withoutCode = str_replace($codeMatch[1], '', $msg);
 
@@ -251,7 +225,7 @@ class CartonQueryResponder
             return null;
         }
 
-        // ── Explicit product code + quantity or cartons ──
+        // Explicit product code + quantity or cartons.
         if (preg_match('/\b([A-Z]{2,}-[A-Z0-9]+-\d+)\b/i', $msg, $codeMatch)) {
 
             $code = strtoupper($codeMatch[1]);
@@ -264,7 +238,7 @@ class CartonQueryResponder
                     $pcsPerCarton = (int) ($product['pcs_per_ctn'] ?? 0);
                     $stock = (int) ($product['stock_quantity'] ?? 0);
                     $totalPieces = $cartons * $pcsPerCarton;
-                    // stock_quantity is stored in cartons (see CartService), so compare against cartons requested, not total pieces.
+                    // stock_quantity is stored in cartons — compare cartons, not pieces.
                     $enoughStock = $stock >= $cartons;
 
                     return [
@@ -294,16 +268,14 @@ class CartonQueryResponder
                 }
             }
 
-            // Strip currency mentions first — a bare number after "RM" (e.g. "RM500") is a price, not a
-            // piece count, but this regex's trailing unit-word group is optional so it would otherwise
-            // match on the currency figure itself and misread it as a quantity.
+            // Strip currency first — "RM500" would otherwise be misread as a quantity.
             $withoutCodeNoCurrency = preg_replace('/\bRM\s*\d+(?:[.,]\d+)?\b/i', '', $withoutCode);
             if (preg_match('/(\d+)\s*(pcs|pieces|units|pax)?/i', $withoutCodeNoCurrency, $qtyMatch)) {
                 return $this->calculateForCode($code, (int) $qtyMatch[1], $lang);
             }
         }
 
-        // ── Previous product context ──
+        // Bare quantity resolved against the previous product context.
         $msgNoCurrency = preg_replace('/\bRM\s*\d+(?:[.,]\d+)?\b/i', '', $msg);
         if (
             preg_match('/(\d+)\s*(pcs|pieces|units|pax)?/i', $msgNoCurrency, $qm)
@@ -317,7 +289,7 @@ class CartonQueryResponder
             );
         }
 
-        // ── Need clarification ──
+        // Nothing matched — ask for the missing product code and quantity.
         return [
             'text' => match ($lang) {
                 'ms' =>
@@ -331,6 +303,7 @@ class CartonQueryResponder
         ];
     }
 
+    // Looks up a product by code and computes the carton count needed for the given piece quantity.
     protected function calculateForCode(string $code, int $qty, string $lang): array
     {
         if ($qty <= 0) {

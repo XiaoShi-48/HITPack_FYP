@@ -5,8 +5,7 @@ namespace App\Services\Chat;
 use App\Services\SupabaseService;
 use Illuminate\Support\Facades\Cache;
 
-// Answers deterministic material-safety questions (composting, microwave) without an LLM call,
-// using hardcoded per-material facts instead of routing through Tavily/LLM synthesis.
+// Answers deterministic material-safety questions (composting, microwave) with hardcoded per-material facts, no LLM call.
 class MaterialSafetyResponder
 {
     public function __construct(
@@ -14,8 +13,7 @@ class MaterialSafetyResponder
         protected SupabaseService $supabase
     ) {}
 
-    // Checked before canAnswer() below, so a home-vs-industrial composting question isn't answered with the generic material definition instead.
-    // No \b around "kompos" — Malay affixes attach directly to the root with no space (e.g. "dikomposkan").
+    // Answers home-vs-industrial composting with per-material facts, checked before KnowledgeResponder.
     public function respondComposting(string $message, string $msg, string $lang, array $contextProducts): ?array
     {
         $hasCompostWord = (bool) preg_match('/\bcompost\w*\b/i', $message)
@@ -46,13 +44,10 @@ class MaterialSafetyResponder
         ];
     }
 
-    // Bypasses Tavily/LLM entirely — the web-search + LLM-judgment steps downstream were found unreliable even when properly grounded, so a hardcoded answer is more consistent.
+    // Bypasses Tavily/LLM entirely — those steps were found unreliable even when grounded.
     public function respondMicrowave(string $message, string $msg, string $lang, array $contextProducts): ?array
     {
-        // Malaysian Malay speech commonly borrows the English word "microwave" as-is, so no separate
-        // Malay keyword is needed — but Chinese has its own term ("微波"/"微波炉"), and without it this
-        // check silently missed every Chinese microwave question, letting it fall through to the general
-        // LLM reply, which hallucinated a claim contradicting the actual (correct) hardcoded fact below.
+        // Malay borrows "microwave" as-is; Chinese needs its own term ("微波") or those questions get missed.
         if (!preg_match('/\bmicrowave\b/i', $message) && !str_contains($message, '微波')) {
             return null;
         }
@@ -74,10 +69,7 @@ class MaterialSafetyResponder
         ];
     }
 
-    // Bypasses Tavily/LLM entirely, same reasoning as respondMicrowave() above — a generic "can it
-    // hold hot soup" question needs to be grounded in the actual context product's material, which
-    // the free-text LLM path wasn't reliably doing (it answered with generic hot-packaging advice
-    // instead of confirming/denying for the specific product shown).
+    // Bypasses Tavily/LLM entirely — grounds a "hold hot soup" question in the context product's actual material.
     public function respondHotLiquid(string $message, string $msg, string $lang, array $contextProducts): ?array
     {
         $hasHotLiquidWord = (bool) preg_match('/\bhot\s+(drinks?|liquids?|soups?|beverages?|coffee|tea|water|food)\b/i', $message)
@@ -89,12 +81,7 @@ class MaterialSafetyResponder
             return null;
         }
 
-        // Category-default fallback deliberately OFF here — unlike a direct "is this cup safe for hot
-        // drinks" question, a bare "hot drinks" mention alone is too weak a signal on its own (it's
-        // exactly the kind of phrase that shows up as a business-scenario follow-up answer, e.g. "hot
-        // drinks, around 500 cups a month" describing a café's needs). Without an explicit material or
-        // an actual product already in context, this now correctly falls through instead of hijacking
-        // that answer into a generic "depends on material" dump and derailing the recommendation flow.
+        // Category-default OFF here — a bare "hot drinks" mention is too weak a signal on its own.
         $materials = $this->resolveMaterials($message, $msg, $contextProducts, allowCategoryDefault: false);
 
         $facts = array_values(array_filter(array_map(
@@ -112,18 +99,13 @@ class MaterialSafetyResponder
         ];
     }
 
-    // Shared material-resolution order: keyword scan (an explicit material named in THIS message) -> context product's material -> category default.
-    // Keyword scan goes first — if the customer names a material directly ("a bagasse container"), that's a stronger
-    // signal than whatever product happens to still be in context from an earlier, unrelated turn.
+    // Resolves materials in order: explicit keyword in this message -> context product's material -> category default.
     protected function resolveMaterials(string $message, string $msg, array $contextProducts, bool $includeKeywordScan = true, bool $allowCategoryDefault = true): array
     {
         $materials = [];
 
         if ($includeKeywordScan) {
-            // Chinese/Malay names for the same materials — the terms match what's already used in the
-            // hardcoded fact translations below. A compound term like 牛皮纸/"kraft paper" also contains
-            // 纸/"paper" as a substring, so both can match — same pre-existing behavior as the English-only
-            // version had for "kraft paper", just carried over rather than newly introduced here.
+            // Chinese/Malay material names — 牛皮纸/"kraft paper" also contains 纸/"paper", so both can match.
             $materialKeywords = [
                 'bagasse' => ['bagasse', '蔗渣'],
                 'corn starch' => ['corn starch', 'cornstarch', 'kanji jagung', '玉米淀粉'],
@@ -183,7 +165,7 @@ class MaterialSafetyResponder
         ));
     }
 
-    // Hardcoded, zero-LLM microwave-safety fact per material — DRAFT WORDING, based on general industry knowledge, not HITPack-specific lab testing.
+    // Hardcoded microwave-safety fact per material — draft wording, general industry knowledge, not lab-tested.
     protected function materialMicrowaveFact(string $material, string $lang): ?string
     {
         $facts = [
@@ -315,7 +297,7 @@ class MaterialSafetyResponder
         return $facts[$material][$lang] ?? $facts[$material]['en'] ?? null;
     }
 
-    // Pulls the real material out of a product name (e.g. "Bio Bagasse Box" -> "bagasse"), so a material search can be grounded in what a specific shown product is actually made from.
+    // Pulls the real material from a product name (e.g. "Bio Bagasse Box" -> "bagasse").
     public function extractMaterialFromName(string $name): ?string
     {
         $name = strtolower($name);
@@ -332,7 +314,7 @@ class MaterialSafetyResponder
         };
     }
 
-    // Scans the real catalog for a category and returns the distinct materials its products are actually made from, instead of guessing a single default. Cached, since material composition changes rarely unlike stock/price.
+    // Scans the catalog for a category's actual materials instead of guessing a default. Cached — composition rarely changes.
     public function getCategoryMaterials(string $category): array
     {
         return Cache::remember(

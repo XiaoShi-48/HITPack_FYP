@@ -4,6 +4,7 @@ namespace App\Services\Chat;
 
 class PromptBuilder
 {
+    // Builds the full system prompt (rules, guardrails, product list) sent to the LLM for one reply.
     public function system(
         array $products,
         string $lang,
@@ -19,13 +20,11 @@ class PromptBuilder
         };
 
         if (empty($products)) {
+            // No matches — tell the LLM plainly instead of leaving it to guess at a product list.
             $list = "No matching products found in catalog for this query.";
             $guidance = "No products were found. Say you couldn't find an exact match and ask the customer for more detail.";
         } elseif ($comparisonMode) {
-            // The customer asked to compare/rank products already shown to them (e.g. "which one is
-            // better value") — unlike a normal recommendation turn, here they explicitly want the
-            // numbers and a conclusion, not a deflection to "please provide the product codes" (which
-            // makes no sense when the products are already on screen).
+            // Comparison turn — the customer wants numbers and a conclusion, not a deflection to "provide the product codes."
             $list = collect($products)->map(
                 fn($p) => "{$p['name']} ({$p['code']}) — RM {$p['price']}, {$p['pcs_per_ctn']} pcs/carton"
             )->join("\n");
@@ -41,6 +40,7 @@ Example:
 "The 8oz Ripple Wrap Paper Cup (HIT-CUP-008) offers the better value at about RM0.29/pc, versus RM0.39/pc for the 12oz. Would you like to add it to your cart?"
 TXT;
         } else {
+            // Normal recommendation turn — product cards render separately, so the prompt only lists names/codes.
             $list = collect($products)->map(
                 fn($p) => "{$p['name']} ({$p['code']})"
             )->join("\n");
@@ -65,9 +65,7 @@ TXT;
             ? implode(', ', $categories)
             : 'Cups, Containers, Trays, Carry Bags, Utensils';
 
-        // Comparison replies need to cite the actual figures to justify a conclusion, so this
-        // restriction only applies to normal recommendation replies — see the COMPARISON MODE
-        // guidance further down for the exception.
+        // Only applies to normal recommendation replies — comparison replies need to cite figures, per the comparison guidance above.
         $productCardRuleText = $comparisonMode
             ? "  For this comparison reply specifically, you MAY cite prices/quantities as needed — see the comparison guidance below."
             : "  If products are attached to this response, NEVER rewrite or list the products again in text.\n  Do NOT repeat product names, prices, quantities, materials, or product codes.\n  Simply refer to \"the product cards below\".";
@@ -80,7 +78,7 @@ TXT;
 RULE;
         }
 
-        // Retrieved via the knowledge_cache/Tavily fallback, only present for material/educational questions the static knowledge base couldn't answer.
+        // Retrieved via the knowledge_cache/Tavily fallback, for educational questions the static base couldn't answer.
         $externalKnowledgeBlock = "";
         if (!empty($externalKnowledge['content'])) {
             $source = $externalKnowledge['source'] ?? null;
@@ -129,6 +127,7 @@ Products:
 PROMPT;
     }
 
+    // Assembles the final message array (system prompt, prior turns, current message) for the LLM call.
     public function messages(string $system, array $history, string $user): array
     {
         return array_merge(

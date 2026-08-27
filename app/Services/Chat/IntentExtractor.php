@@ -23,12 +23,10 @@ class IntentExtractor
         ]));
     }
 
-    /**
-     * Parse human intent into structured database search parameters.
-     */
+    // Parses human intent into structured search parameters via an LLM call, with a paid fallback.
     public function extract(string $message, array $history = [], string $lang = 'en'): array
     {
-        // The model otherwise infers language from blended conversation history, which misfires when recent turns were in a different language than the current message (e.g. English "I run a hair salon" right after a Chinese exchange).
+        // Otherwise the model infers language from history, misfiring when the current message switches language.
         $langName = match ($lang) {
             'ms' => 'Bahasa Malaysia (Malay)',
             'zh' => 'Chinese (Simplified)',
@@ -170,13 +168,13 @@ SYS;
         }
         $context .= "user: {$message}";
 
-        // Skip straight past the free models when we already know they're exhausted — no point burning timeouts on a doomed request. The paid fallback below still runs regardless.
+        // Skip the free models when already known exhausted — the paid fallback below still runs.
         if ($this->rateLimiter->isExhausted()) {
             Log::info('IntentExtractor: free-tier daily quota exhausted, skipping straight to paid fallback');
         } elseif ($this->rateLimiter->isRecentlyFlaky()) {
             Log::info('IntentExtractor: free tier looked flaky moments ago, skipping straight to paid fallback');
         } else {
-            // Fire all fallback models at once instead of a sequential waterfall — worst case becomes the slowest single model, not the sum of all timeouts.
+            // Fire all models at once — worst case is the slowest single model, not the sum of timeouts.
             $responses = Http::pool(fn (Pool $pool) => array_map(
                 fn (string $model) => $pool->as($model)->timeout(6)->withHeaders([
                     'Authorization' => 'Bearer ' . $this->apiKey,
@@ -218,13 +216,11 @@ SYS;
                 Log::warning("IntentExtractor: {$model} returned no usable content");
             }
 
-            // Every pooled free model failed this call — remember that briefly so the very next
-            // call (this request's reply synthesis, or the next customer message) doesn't pay
-            // the same ~6s timeout tax rediscovering that free tier is still down.
+            // Every pooled free model failed — remember that briefly so the next call skips straight to paid instead of re-timing out.
             $this->rateLimiter->markRecentlyFlaky();
         }
 
-        // Every free model failed, or was already known exhausted — try the paid safety net, same budget guard as LLMClient's final reply step.
+        // Every free model failed or was known exhausted — try the paid safety net.
         $paidModel = config('openrouter.models.paid_fallback');
 
         if ($paidModel && $this->rateLimiter->paidFallbackAvailable($this->apiKey, config('openrouter.paid_fallback_min_credit', 4.0))) {
@@ -251,10 +247,7 @@ SYS;
             }
         }
 
-        // Fallback array if LLM call fails. _used_paid_fallback stays true here too — free tier
-        // definitely didn't produce a usable result this request, so the caller (OpenRouterService)
-        // should skip straight to paid for the reply-synthesis call rather than repeat the same
-        // free-tier attempt and wait out its timeout a second time.
+        // Every model failed — return a safe default. _used_paid_fallback stays true so the caller also skips to paid.
         return [
             'categories' => null,
             'search_term' => null,
@@ -275,7 +268,7 @@ SYS;
         ];
     }
 
-    // Decodes and defaults a successful response's JSON body — shared by the free-model pool and the paid fallback so the field list only lives in one place.
+    // Decodes and defaults a response's JSON body — shared so the field list lives in one place.
     protected function parseResponse(Response $response): ?array
     {
         $content = $response->json('choices.0.message.content');

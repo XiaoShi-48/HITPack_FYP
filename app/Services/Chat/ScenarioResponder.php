@@ -2,16 +2,7 @@
 
 namespace App\Services\Chat;
 
-/**
- * Handles "I own a café" / "I sell nasi lemak" style messages — these
- * describe a business, not a product, so bare semantic search against them
- * returns nothing useful. This maps the described business/food type to
- * relevant product categories and asks a guided follow-up, instead of
- * silently falling through to generic AI with no grounding.
- *
- * This did not exist anywhere in the codebase before — 3.1/3.2/4.5 in the
- * test script were previously marked "verify if this exists" and it did not.
- */
+// Maps a business description (e.g. "I own a café") to product categories with a follow-up question.
 class ScenarioResponder
 {
     protected array $scenarios = [
@@ -42,11 +33,12 @@ class ScenarioResponder
         ],
     ];
 
-    // Only fires for "I own/run/sell a..." — a food item just mentioned in passing stays with the normal recommendation flow.
+    // Only fires for "I own/run/sell a..." — a food item mentioned in passing stays with normal search.
     protected string $ownershipPattern = '/\b(i\s+(?:own|run|have|operate|sell|manage)|saya\s+(?:ada|jual|memiliki|uruskan)|我(?:开|卖|经营))\b/iu';
 
     public function __construct(protected ProductRecommender $products) {}
 
+    // Matches an ownership statement against the scenario table and builds the guided reply, or null if no match.
     public function respond(string $msg, string $lang): ?array
     {
         if (!preg_match($this->ownershipPattern, $msg)) {
@@ -69,6 +61,7 @@ class ScenarioResponder
         return null;
     }
 
+    // Formats the recommended categories and follow-up questions for one matched scenario.
     protected function buildResponse(array $scenario, string $lang): array
     {
         $label = $scenario['label'][$lang] ?? $scenario['label']['en'];

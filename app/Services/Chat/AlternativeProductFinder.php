@@ -4,13 +4,7 @@ namespace App\Services\Chat;
 
 use App\Services\SupabaseService;
 
-/**
- * When a requested product is out of stock, finds a real in-stock
- * alternative — same category, matched by size first (16oz -> another
- * 16oz), falling back to a different size only when nothing at the same
- * size is available (the caller is expected to explain that tradeoff to
- * the customer, see `same_size` in the return value).
- */
+// Finds an in-stock alternative in the same category, preferring the same size before falling back to a different one.
 class AlternativeProductFinder
 {
     public function __construct(protected SupabaseService $supabase) {}
@@ -67,10 +61,7 @@ class AlternativeProductFinder
         return ['products' => array_slice($inStock, 0, 3), 'same_size' => false];
     }
 
-    /**
-     * Normalizes oz/ml found in a product name to ml, for matching "same size"
-     * regardless of which unit the two product names happen to use.
-     */
+    // Normalizes oz/ml found in a name to ml, so two different-unit names can be compared.
     protected function extractSizeMl(string $name): ?int
     {
         $name = strtolower($name);

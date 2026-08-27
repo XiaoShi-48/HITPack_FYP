@@ -4,6 +4,7 @@ namespace App\Services\Chat;
 
 class RuleResponder
 {
+    // Checks fixed FAQ rules and returns a localized reply, or null if none match.
     public function respond(string $msg, string $lang): ?string
     {
         if (preg_match('/\b(hi|hello|hai|salam|assalamualaikum)\b/i', $msg)) {
@@ -22,18 +23,15 @@ class RuleResponder
             };
         }
 
-        // A specific product code means this is an actual purchase/lookup action, not a general FAQ — let it fall through to the normal flow instead of answering with a generic policy blurb.
+        // A product code means this is a lookup, not a FAQ — fall through instead.
         $hasProductCode = (bool) preg_match('/\b([A-Z]{2,}-[A-Z0-9]+-\d+)\b/i', $msg);
 
-        // Deterministic (never LLM-generated) so shipping coverage can never be misstated. \b doesn't reliably bound CJK characters, so those are checked separately via plain substring match.
+        // Deterministic — shipping coverage must never be misstated. CJK checked separately since \b doesn't bound it.
         $isDeliveryQuestion = (bool) preg_match('/\b(deliver|delivery|shipping|ship\s+to|penghantaran|hantar)\b/i', $msg)
             || str_contains($msg, '配送') || str_contains($msg, '运送') || str_contains($msg, '送货');
 
         if (!$hasProductCode && $isDeliveryQuestion) {
-            // States both regions unconditionally rather than trying to detect a specific place name
-            // (e.g. "Sarawak") — found this session that a Peninsular-only answer left an East Malaysia
-            // delivery question (e.g. "got delivery to Sarawak?") unanswered, and matching individual
-            // state/city names would still miss ones we haven't listed (Kuching, Miri, ...).
+            // States both regions unconditionally, so no unlisted city gets missed.
             return match ($lang) {
                 'ms' => 'Kami mengenakan bayaran tetap RM10 setiap pesanan dalam Semenanjung Malaysia, dan RM20 setiap pesanan untuk Malaysia Timur (Sabah, Sarawak, Labuan).',
                 'zh' => '我们对马来西亚半岛的每笔订单收取固定费用 RM10，东马（沙巴、砂拉越、纳闽）的每笔订单收取 RM20。',
@@ -41,7 +39,7 @@ class RuleResponder
             };
         }
 
-        // Deterministic (never LLM-generated) — a wrong claim here (e.g. inventing a payment method) is a real trust risk, so this can never be left to the LLM's own judgment.
+        // Deterministic — inventing a payment method here is a real trust risk.
         $isPaymentQuestion = (bool) preg_match('/\b(pay|payment|bayar)\b/i', $msg)
             || str_contains($msg, '付款') || str_contains($msg, '支付');
 
@@ -53,15 +51,7 @@ class RuleResponder
             };
         }
 
-        // Deterministic (never LLM-generated) — found this session that a bulk-discount question was
-        // getting misrouted into an unrelated business-scenario/clarification reply by the intent
-        // classifier before it ever reached the PRICING RULE, so the customer's actual question was
-        // never answered. Same trust risk as the earlier "we can discuss discounts" hallucination
-        // (no such feature exists), so this is made deterministic like payment/shipping instead of
-        // depending on the message reaching the right LLM branch.
-        // "s?" on every pluralizable noun below — found this session that "bulk discounts" (plural)
-        // silently missed this whole rule, since \bdiscount\b never matches inside "discounts", and
-        // fell through to the full AI pipeline instead of this deterministic answer.
+        // Deterministic — a discount question was previously misrouted before reaching this rule.
         $isDiscountQuestion = (bool) preg_match('/\b(discounts?|promo(?:\s*code)?|nego(?:tiate|tiable)?|cheaper\s+(?:price|rate)s?|wholesale\s+prices?|bulk\s+(?:price|discount|deal|rate)s?|better\s+prices?|price\s+breaks?)\b/i', $msg)
             || (bool) preg_match('/\b(diskaun|potongan\s*harga|harga\s*runding|harga\s*istimewa)\b/i', $msg)
             || str_contains($msg, '折扣') || str_contains($msg, '优惠') || str_contains($msg, '打折');
@@ -74,14 +64,7 @@ class RuleResponder
             };
         }
 
-        // Deterministic (never LLM-generated) — a request for an item genuinely absent from the
-        // catalog (straws, napkins/tissues — checked against the full catalog this session, neither
-        // exists under any category) was previously getting silently substituted with an unrelated
-        // but semantically-adjacent product (e.g. asking for straws returned a Wooden Stirrer
-        // presented as if it satisfied the request) instead of an honest "we don't carry that." A
-        // similarity-score cutoff was considered instead but rejected — it scored genuine business-
-        // scenario queries (e.g. "fried chicken packaging" at 0.356) lower than this exact false
-        // match (0.512), so it would have broken working business-scenario recommendations.
+        // Deterministic — an absent item (straws, napkins) was previously substituted with an unrelated product.
         $isUncarriedItemQuestion = (bool) preg_match('/\b(straws?|penyedut\s*minuman|napkins?|tissues?|serviettes?|tisu)\b/iu', $msg)
             || str_contains($msg, '吸管') || str_contains($msg, '纸巾') || str_contains($msg, '餐巾纸');
 

@@ -4,13 +4,7 @@ namespace App\Services\Chat;
 
 use App\Services\SupabaseService;
 
-/**
- * Handles the deterministic quick-reply chip intercepts that must bypass
- * the AI/search pipeline entirely — "Custom quantity", "Compare these
- * products", "View Details" (bare or "for {code}"). Returns null when the
- * message doesn't match any of these, so the caller falls through to the
- * normal chat flow.
- */
+// Handles deterministic quick-reply chip intercepts; returns null if no chip matches.
 class QuickReplyResponder
 {
     public function __construct(
@@ -18,17 +12,12 @@ class QuickReplyResponder
         protected SupabaseService $supabase
     ) {}
 
-    /**
-     * @return array{text: string, products: array, suggestions: array}|null
-     */
+    // Routes a message to the matching chip handler (custom quantity, compare, view details), or null.
     public function respond(string $message, string $lang, array $contextProducts): ?array
     {
         $trimmed = trim($message);
 
-        // "Custom quantity" chip (from cartonSuggestions()) — not a real product query. Matched against
-        // all localized chip variants, not just the English literal — clicking a chip sends its
-        // displayed (possibly Malay/Chinese) text verbatim, which a literal English-only regex here
-        // never recognized, silently falling through to the general chat flow instead.
+        // "Custom quantity" chip — matched against all localized variants, not just English.
         if (ChatChips::matches('custom_quantity', $trimmed)) {
             if (count($contextProducts) === 1) {
                 return [
@@ -79,10 +68,7 @@ class QuickReplyResponder
             ];
         }
 
-        // "View Details" — bare from the multi-product chip (any language — the per-card "View" link
-        // and this chip are different things); "View Details for {code}" from a per-card button, always
-        // sent in English regardless of conversation language (see chat-widget.blade.php), targeting
-        // that exact product.
+        // "View Details" — bare from the multi-product chip, or "for {code}" from a per-card button.
         $isBareViewDetails = ChatChips::matches('view_details', $trimmed);
         $hasCodeSuffix = (bool) preg_match('/^view\s+details?\s+for\s+([A-Z0-9-]+)$/i', $trimmed, $detailMatch);
 
@@ -101,6 +87,7 @@ class QuickReplyResponder
                 }
             }
 
+            // No target code resolved and nothing in context — ask which product.
             if (empty($contextProducts)) {
                 return [
                     'text' => match ($lang) {
@@ -113,6 +100,7 @@ class QuickReplyResponder
                 ];
             }
 
+            // Exactly one product in context — unambiguous, show its details directly.
             if (count($contextProducts) === 1) {
                 return [
                     'text' => $this->productDetailText($contextProducts[0], $lang),
@@ -121,6 +109,7 @@ class QuickReplyResponder
                 ];
             }
 
+            // Multiple products in context — show every one's details, then ask which to pick.
             $blocks = array_map(fn ($p) => $this->productDetailText($p, $lang), $contextProducts);
             $text = implode("\n\n", $blocks) . "\n\n" . match ($lang) {
                 'ms' => 'Yang mana anda ingin pilih?',
@@ -138,7 +127,7 @@ class QuickReplyResponder
         return null;
     }
 
-    // Formats one product card's data into a detail block for the "View Details" chip — no extra DB/API lookup needed.
+    // Formats a product card into a detail block for the "View Details" chip.
     protected function productDetailText(array $p, string $lang): string
     {
         $name = $p['name'] ?? 'Product';
@@ -187,6 +176,7 @@ class QuickReplyResponder
         return $text;
     }
 
+    // Builds the carton-quantity chip suggestions for one resolved product, or a fallback for 0/2+ products.
     public function cartonSuggestions(array $products, string $lang): array
     {
         if (count($products) !== 1) {

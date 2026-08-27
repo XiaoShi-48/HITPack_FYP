@@ -6,6 +6,7 @@ class DomainGuard
 {
     protected string $pattern = '/\b(weather|cuaca|news|politik|bitcoin|share price|saham)\b/i';
 
+    // Blocks off-topic messages before they reach the AI, returning a localized refusal or null if on-topic.
     public function block(string $msg, string $lang): ?string
     {
         if (!preg_match($this->pattern, $msg)) {

@@ -6,19 +6,10 @@ use App\Services\SupabaseService;
 use App\Services\TavilyService;
 use Illuminate\Support\Facades\Log;
 
-/**
- * The "AI Agent" knowledge-fallback path from the proposed architecture:
- * check the pgvector knowledge_cache first, and only fall back to a live
- * Tavily web search when nothing similar enough is cached. The caller
- * remembers the final LLM-phrased reply (via rememberReply()) so the next
- * near-identical question in the same language is served straight from
- * cache — skipping both the web search AND the LLM rewrite, not just search.
- */
+// Checks the knowledge_cache first, falling back to a live Tavily search only when nothing's cached.
 class KnowledgeFallbackService
 {
-    // Above this similarity AND with a matching cached language, a hit is close enough to the
-    // current question to reuse its stored reply verbatim rather than just as grounding context
-    // for a fresh (LLM-dependent, and therefore free-tier/paid-fallback-latency-exposed) rewrite.
+    // Above this similarity + matching language, a hit is reused verbatim instead of just as grounding.
     protected const EXACT_REUSE_THRESHOLD = 0.95;
 
     public function __construct(
@@ -26,9 +17,7 @@ class KnowledgeFallbackService
         protected TavilyService $tavily
     ) {}
 
-    /**
-     * @return array{content: string, source: ?string, exact: bool}|null
-     */
+    // Returns a cached or freshly-searched answer for the query, or null if neither source has one.
     public function resolve(string $query, string $lang): ?array
     {
         $cached = $this->supabase->searchKnowledgeCache($query);
@@ -37,9 +26,7 @@ class KnowledgeFallbackService
             $exact = $cached['similarity'] >= self::EXACT_REUSE_THRESHOLD
                 && $cached['language'] === $lang;
 
-            // Temporary diagnostic: RT-02 testing showed a cache hit with no LLM timeout and no new
-            // row written, but also not landing on the near-instant exact-match path — this makes the
-            // actual similarity/language values visible instead of guessing at why.
+            // Diagnostic logging kept from RT-02 testing, to see the actual similarity/language values behind a cache-hit decision.
             Log::info('KnowledgeFallbackService: cache hit', [
                 'query' => $query,
                 'similarity' => $cached['similarity'],
@@ -60,11 +47,7 @@ class KnowledgeFallbackService
         return ['content' => $result['content'], 'source' => $result['source'], 'exact' => false];
     }
 
-    /**
-     * Called once the caller has a final, LLM-phrased reply grounded in this query's content —
-     * stores THAT (not the raw search snippet resolve() may have returned) so a genuine repeat
-     * of this question in the same language can be served verbatim next time.
-     */
+    // Stores the final LLM-phrased reply (not the raw search snippet) so a repeat question is served verbatim next time.
     public function rememberReply(string $query, string $reply, string $lang, ?string $source): void
     {
         $this->supabase->saveKnowledgeCacheEntry($query, $reply, $source, $lang);
