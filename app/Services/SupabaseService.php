@@ -87,7 +87,7 @@ class SupabaseService
                 $params['name'] = 'ilike.*' . $filters['q'] . '*';
             }
 
-            // Combined into a single `and.(...)` clause — min/max used to both write to $params['price'], silently overwriting each other.
+            // Combined into one `and.(...)` clause — min/max used to overwrite the same $params['price'] key.
             $priceConditions = [];
 
             if (!empty($filters['price_min'])) {
@@ -237,7 +237,7 @@ class SupabaseService
                 return [];
             }
 
-            // search_products doesn't return stock_quantity at all — one extra batched lookup fixes that without touching the shared RPC function.
+            // search_products doesn't return stock_quantity — one extra batched lookup fills it in.
             return $this->attachStockQuantities($response->json() ?? []);
 
         } catch (\Throwable $e) {

@@ -146,7 +146,7 @@ class ChatController extends Controller
 
         // ── STEP 1: EARLY CONTEXT INTERCEPTIONS (bypass AI for structural intents) ──
 
-        // A0-A2: "Custom quantity", "Compare these products", "View Details" (bare or "for {code}") — see QuickReplyResponder.
+        // A0-A2: custom quantity, compare, view details — see QuickReplyResponder.
         if ($qr = $quickReply->respond($message, $signals->lang, $lastAssistantMessage->products ?? [])) {
             $result = $this->buildResult($qr['text'], $qr['products'], $qr['suggestions'], $sessionId);
             $this->persistChatTurn($conversation, $message, $result);
@@ -188,7 +188,7 @@ class ChatController extends Controller
             }
         }
 
-        // A. Bare "yes/ok/boleh" — resolve against whatever the previous bot turn actually offered, instead of re-asking for a product code.
+        // A. Bare "yes/ok/boleh" — resolve against whatever the previous turn actually offered.
         if ($signals->isAffirmation) {
             $pending = $lastAssistantMessage->cart_action ?? null;
             $contextProducts = $lastAssistantMessage->products ?? [];
@@ -206,7 +206,7 @@ class ChatController extends Controller
                 $explicitCode = strtoupper($codeMatch[1]);
             }
 
-            // Case 1: pending add-to-cart — if it was out of stock, "yes" means "find alternatives", not "retry the same failed add".
+            // Case 1: pending add-to-cart — if out of stock, "yes" means find alternatives, not retry.
             if ($pending && ($pending['type'] ?? null) === 'add_to_cart') {
                 if (!empty($pending['out_of_stock']) && !empty($pending['category'])) {
                     $result = $this->buildAlternativesResult($pending, $signals->lang, $sessionId, $alternativeFinder);
@@ -221,7 +221,7 @@ class ChatController extends Controller
                 $purchase = $purchaseResponder->respond($confirmMsg, $signals->lang, Auth::id(), []);
 
                 if ($purchase !== null) {
-                    // Shows the product actually touched by this turn instead of whatever the pending action's stale card was.
+                    // Shows the product this turn actually touched, not the pending action's stale card.
                     $purchaseProducts = !empty($purchase['products']) ? $purchase['products'] : $contextProducts;
                     $result = $this->buildResult($purchase['text'], $purchaseProducts, $this->suggestionsForPurchase($purchase, $signals->lang), $sessionId, $purchase['cart_action'] ?? null);
                     $this->persistChatTurn($conversation, $message, $result);
@@ -229,21 +229,19 @@ class ChatController extends Controller
                 }
             }
 
-            // Case 2: no pending action — synthesize "add to cart", embedding the code when exactly one product is shown (or explicitly named in this message) so a login-wall hit still has something specific to resume.
+            // Case 2: no pending action — synthesize "add to cart" so a login wall has something to resume.
             if (!empty($contextProducts)) {
                 $targetCode = $explicitCode
                     ?? (count($contextProducts) === 1 && !empty($contextProducts[0]['code']) ? $contextProducts[0]['code'] : null);
 
-                // A stated quantity must survive even without a specific target code (e.g. "yes add 3
-                // cartons" after the assistant already singled out one product from 2+ shown) — it was
-                // previously dropped entirely whenever $targetCode stayed null, silently defaulting to 1.
+                // A stated quantity (e.g. "yes add 3 cartons") must survive even with no target code.
                 $confirmMsg = ($targetCode ? "add to cart {$targetCode}" : 'add to cart')
                     . ($explicitCartons ? " {$explicitCartons} cartons" : '');
 
                 $purchase = $purchaseResponder->respond($confirmMsg, $signals->lang, Auth::id(), $contextProducts);
 
                 if ($purchase !== null) {
-                    // Shows the product actually touched by this turn instead of whatever was left over from the previous turn.
+                    // Shows the product this turn actually touched, not leftovers from the previous turn.
                     $purchaseProducts = !empty($purchase['products']) ? $purchase['products'] : $contextProducts;
                     $result = $this->buildResult($purchase['text'], $purchaseProducts, $this->suggestionsForPurchase($purchase, $signals->lang), $sessionId, $purchase['cart_action'] ?? null);
                     $this->persistChatTurn($conversation, $message, $result);
@@ -251,22 +249,30 @@ class ChatController extends Controller
                 }
             }
 
-            // Case 3: genuinely nothing to confirm against — ask for a product code.
-            $result = $this->buildResult(
-                match ($signals->lang) {
-                    'ms' => "Baiklah! Sila taip **Kod Produk** dan **bilangan karton** yang anda mahu supaya saya boleh selesaikan pesanan anda!",
-                    'zh' => "好的！请输入您想要的**产品代码**和**箱数**，我将为您完成订单！",
-                    default => "Awesome! Let's get that sorted out for you. Please type your desired **Product Code** and the **number of cartons** you'd like so I can finalize the order for you!",
-                },
-                [],
-                [ChatChips::t('what_products', $signals->lang), ChatChips::t('show_bestsellers', $signals->lang)],
-                $sessionId
-            );
-            $this->persistChatTurn($conversation, $message, $result);
-            return response()->json($result);
+            // Case 3a: previous turn only offered to browse a category — resolve "yes" as that chip click.
+            $offeredCategoryChip = $this->categoryChipFromSuggestions($lastAssistantMessage->suggestions ?? [], $signals->lang);
+
+            if ($offeredCategoryChip !== null) {
+                // Swap in the chip text and fall through below, instead of returning early.
+                $message = $offeredCategoryChip;
+            } else {
+                // Case 3b: genuinely nothing to confirm against — ask for a product code.
+                $result = $this->buildResult(
+                    match ($signals->lang) {
+                        'ms' => "Baiklah! Sila taip **Kod Produk** dan **bilangan karton** yang anda mahu supaya saya boleh selesaikan pesanan anda!",
+                        'zh' => "好的！请输入您想要的**产品代码**和**箱数**，我将为您完成订单！",
+                        default => "Awesome! Let's get that sorted out for you. Please type your desired **Product Code** and the **number of cartons** you'd like so I can finalize the order for you!",
+                    },
+                    [],
+                    [ChatChips::t('what_products', $signals->lang), ChatChips::t('show_bestsellers', $signals->lang)],
+                    $sessionId
+                );
+                $this->persistChatTurn($conversation, $message, $result);
+                return response()->json($result);
+            }
         }
 
-        // B. Purchase intent — checked before carton intent so "add 5 cartons of X to cart" isn't misrouted into a carton calculation.
+        // B. Purchase intent — checked before carton intent, so "add X to cart" isn't misrouted.
         if ($signals->hasPurchaseIntent) {
             $contextProducts = $lastAssistantMessage->products ?? [];
 
@@ -296,8 +302,8 @@ class ChatController extends Controller
 
             $isOutOfStock = str_contains($availability['text'], 'out of stock') || str_contains($availability['text'], 'kehabisan stok') || str_contains($availability['text'], '缺货');
 
-            // "Add to cart" only shown for exactly one product — ambiguous with 2+, each card has its own button.
-            // Uses "how many cartons do I need" (not "...do you need"), since chips are sent as the customer's own message.
+            // "Add to cart" only for exactly one product — ambiguous with 2+, each card has its own button.
+            // Phrased as the customer's own words, since chips are sent as if typed.
             $suggestions = match (true) {
                 $isOutOfStock => [ChatChips::t('show_alternatives', $signals->lang), ChatChips::t('delivery_timeline', $signals->lang), ChatChips::t('what_products', $signals->lang)],
                 count($availabilityProducts) === 1 => [ChatChips::t('add_to_cart', $signals->lang), ChatChips::t('how_many_cartons_i', $signals->lang), ChatChips::t('show_similar', $signals->lang)],
@@ -374,7 +380,7 @@ class ChatController extends Controller
                     default => [ChatChips::t('show_product_codes', $signals->lang), ChatChips::t('what_products', $signals->lang)],
                 };
 
-                // Show the product this calc actually resolved against, not leftover products still sitting in context from the previous turn.
+                // Shows the product this calc resolved against, not leftovers from the previous turn.
                 $cartonProducts = match (true) {
                     !empty($carton['product']) => [$carton['product']],
                     !empty($carton['reset_context']) => [],
@@ -426,7 +432,7 @@ class ChatController extends Controller
                 [ChatChips::t('what_products', $signals->lang)]
             ), 0, 4);
         } elseif ($signals->hasCalcKeywords && !$signals->hasQuantity && empty($result['products'])) {
-            // Genuine calc intent, no quantity given, nothing else to show — the only case "Calculate for 500 pcs" makes sense.
+            // Calc intent with no quantity — the only case "Calculate for 500 pcs" makes sense.
             $result['products'] = [];
             $result['suggestions'] = [
                 ChatChips::t('calc_500', $signals->lang),
@@ -434,14 +440,14 @@ class ChatController extends Controller
                 ChatChips::t('what_products', $signals->lang),
             ];
         } elseif ($signals->hasPurchaseDesire && empty($result['products'])) {
-            // "I want/need/buy" something but nothing matched — ask them to narrow down instead of jumping to carton math.
+            // Nothing matched — ask them to narrow down instead of jumping to carton math.
             $result['suggestions'] = [
                 ChatChips::t('what_products', $signals->lang),
                 ChatChips::t('show_cups', $signals->lang),
                 ChatChips::t('show_containers', $signals->lang),
             ];
         } elseif ($signals->isAskingCheapest) {
-            // ProductRecommender only ranks by similarity, so "cheapest" needs an explicit price-ascending sort here.
+            // ProductRecommender only ranks by similarity — "cheapest" needs its own sort here.
             $products = $result['products'] ?? [];
             usort($products, fn ($a, $b) => ($a['price'] ?? PHP_FLOAT_MAX) <=> ($b['price'] ?? PHP_FLOAT_MAX));
             $result['products'] = $this->attachCartActions($products);
@@ -467,7 +473,7 @@ class ChatController extends Controller
             $result['suggestions'] = $this->getDynamicSuggestions($result, $lowerMessage, $quickReply, $signals->lang);
         }
 
-        // Deliberately NOT carrying old product cards forward here — every path that reaches this point (scenario guidance, knowledge answers, size clarification, a fresh search that found nothing) is intentionally not about a specific product yet, so showing leftover cards from a previous, unrelated turn is misleading rather than helpful. Paths that genuinely continue discussing "the same item" (availability, purchase, carton) already pass their own context products explicitly above and never reach here.
+        // Old product cards never carry forward — paths that ARE about one product already returned above.
         $result['session_id'] = $sessionId;
 
         // ── STEP 4: DATABASE PERSISTENCE ──
@@ -504,7 +510,7 @@ class ChatController extends Controller
             return $existing;
         }
 
-        // session_id already taken by someone else's account (e.g. a shared browser) — generate a fresh one rather than collide.
+        // session_id taken by someone else's account (shared browser) — generate a fresh one.
         return ChatConversation::create([
             'session_id' => $existing ? (string) Str::uuid() : $sessionId,
             'user_id' => Auth::id(),
@@ -549,7 +555,7 @@ class ChatController extends Controller
         );
     }
 
-    // Standard JSON-shaped result array used by every early-return branch, so cart_action handling isn't duplicated.
+    // Shared result shape used by every early-return branch.
     protected function buildResult(string $reply, array $products, array $suggestions, string $sessionId, ?array $cartAction = null): array
     {
         $result = [
@@ -599,7 +605,22 @@ class ChatController extends Controller
         return ChatChips::t($key, $lang);
     }
 
-    // Attach a cart_action to every product card so the frontend can render an "Add to Cart" button without a second lookup.
+    // Returns the offered category chip's text if the previous turn showed one, else null.
+    protected function categoryChipFromSuggestions(array $suggestions, string $lang): ?string
+    {
+        $categoryChipKeys = ['show_cups', 'show_containers', 'show_utensils', 'show_carry_bags', 'show_trays'];
+
+        foreach ($categoryChipKeys as $key) {
+            $chipText = ChatChips::t($key, $lang);
+            if (in_array($chipText, $suggestions, true)) {
+                return $chipText;
+            }
+        }
+
+        return null;
+    }
+
+    // Lets the frontend render "Add to Cart" without a second lookup.
     protected function attachCartActions(array $products): array
     {
         return collect($products)->map(function ($p) {

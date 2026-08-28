@@ -42,9 +42,7 @@ class OpenRouterService
 
     public function chat(string $message, array $history = [], array $contextProducts = []): array
     {
-        // A bare reply with no language signal of its own
-        // stay in whatever language the conversation was already in
-        // not silently default to English.
+        // No language signal of its own — stay in the conversation's existing language, not English.
         $lastTurn = !empty($history) ? end($history) : null;
         $fallbackLang = $lastTurn ? $this->lang->detect($lastTurn['content'] ?? '') : null;
 
@@ -55,16 +53,13 @@ class OpenRouterService
             return ['reply' => $refusal, 'products' => []];
         }
 
-        // Compound messages (2+ topics) skip RuleResponder's shortcut
-        // so the full pipeline answers all of them, not just the first match.
+        // Compound messages skip RuleResponder's shortcut so every topic gets answered, not just the first.
         if (!IntentClassifier::isCompoundIntent($msg) && ($reply = $this->rules->respond($msg, $lang))) {
             return ['reply' => $reply, 'products' => []];
         }
 
-        // scenario needs a guided follow-up, not semantic search.
+        // Scenario needs a guided follow-up, not semantic search.
         if ($scenario = $this->scenario->respond($message, $lang)) {
-            // Route through business_categories 
-            // so ChatController builds chips for the actually-recommended categories.
             return ['reply' => $scenario['text'], 'products' => [], 'business_categories' => $scenario['category_hints']];
         }
 
@@ -72,43 +67,30 @@ class OpenRouterService
             return ['reply' => $carton['text'], 'products' => []];
         }
 
-        // materials question
-        // list the materials in catalog
         $catalogMaterials = ['cornstarch', 'corn starch', 'bagasse', 'kraft paper', 'paper', 'pla'];
-        // get the materials in message and save them in an array
         $mentionedMaterials = array_filter($catalogMaterials, fn ($m) => str_contains($msg, $m));
-        
-        // check count of mentioned materials >= 2 
+
         $isMaterialComparisonQuestion = count($mentionedMaterials) >= 2
-            // check for comparison keywords 
             && (bool) preg_match('/\b(compare|vs\.?|versus|difference between|which is (more|better))\b/i', $msg);
 
-        // check if this is a product comparison question
         $isComparisonQuestion = !$isMaterialComparisonQuestion && ((bool) preg_match(
-            // check for comparison keywords in english
             '/\b(which\s+(one|is|cup|item|product)|better\s+value|worth\s+it|good\s+deal|more\s+worth|compare)\b/iu',
             $message
-        ) || (bool) preg_match('/(哪个|哪一个|比较|划算|物有所值)/u', $message)); // check for comparison keywords in chinese
+        ) || (bool) preg_match('/(哪个|哪一个|比较|划算|物有所值)/u', $message));
 
-        // only compare if there are products already shown
+        // Only compares products already shown, never a fresh search.
         if ($isComparisonQuestion && !empty($contextProducts)) {
-            // get all categories
             $categories = $this->supabase->getCategories();
-            // build the system prompt in comparison mode (true)
             $system = $this->prompt->system($contextProducts, $lang, $categories, null, null, true);
-            // build the full message list to send to the AI
             $messages = $this->prompt->messages($system, $history, $message);
 
-            // ask the AI to generate a comparison reply
             $reply = $this->buildReply($messages, $contextProducts, $lang, $message);
 
-            // find products that are out of stock among the products being compared
             $outOfStockNames = array_values(array_filter(array_map(
                 fn ($p) => (array_key_exists('stock_quantity', $p) && (int) $p['stock_quantity'] <= 0) ? $p['name'] : null,
                 $contextProducts
             )));
 
-            // if any product is out of stock, add a note to the reply
             if (!empty($outOfStockNames)) {
                 $list = implode(', ', $outOfStockNames);
                 $reply .= "\n\n" . match ($lang) {
@@ -130,17 +112,12 @@ class OpenRouterService
             return $reply;
         }
 
-        // Deterministic microwave-safety answer — checked before canAnswer() below for the same reason
-        // as composting above: a message like "can I microwave a bagasse container?" contains the
-        // literal word "bagasse", which canAnswer() matches on and would otherwise answer with the
-        // flat generic material definition, completely ignoring the actual microwave question asked.
+        // Checked before canAnswer() — "bagasse" in "can I microwave a bagasse container?" would otherwise match the generic material definition, ignoring the real question.
         if ($reply = $this->materialSafety->respondMicrowave($message, $msg, $lang, $contextProducts)) {
             return $reply;
         }
 
-        // Deterministic hot-liquid-tolerance answer — same reasoning as composting/microwave above,
-        // grounds "can it hold hot soup" in the actual context product's material instead of a
-        // generic LLM answer about hot packaging in general.
+        // Grounds "can it hold hot soup" in the actual product's material, not a generic LLM answer.
         if ($reply = $this->materialSafety->respondHotLiquid($message, $msg, $lang, $contextProducts)) {
             return $reply;
         }
@@ -203,7 +180,7 @@ class OpenRouterService
                 ];
             }
 
-            // No cached answer AND Tavily found nothing — do NOT let the LLM freely improvise a factual answer with zero grounding (this is exactly how it previously hallucinated "borosilicate glass" advice). Say so honestly instead.
+            // No cache, no Tavily result — never let the LLM improvise ungrounded facts (caused a real "borosilicate glass" hallucination before). Say so honestly.
             return [
                 'reply' => match ($lang) {
                     'ms' => 'Maaf, saya tiada maklumat khusus mengenai itu buat masa ini. Bolehkah anda tanya tentang produk kami secara khusus?',
@@ -234,30 +211,11 @@ class OpenRouterService
             }
         }
 
-        // "I own/run a ..." — checked on its own so the business-scenario branch below can require it on the CURRENT message, not just trust whatever the LLM inferred from blended history.
-        // Also covers a third-person subject ("our stall does economy rice") and a gerund construction
-        // ("started a small business selling kuih") — found this session that neither matched the
-        // original i/we+verb pattern (no "I/we" immediately before the verb), so a message like this
-        // wasn't guaranteed fresh treatment even once IntentExtractor's own prompt was taught to
-        // recognize it as a business scenario.
+        // Detects ownership language directly, including third-person ("our stall does X") and gerund phrasing ("started a business selling X"), not just I/we+verb.
         $isOwnershipLanguage = (bool) preg_match('/\b(i\s+(?:own|run|have|operate|sell|manage|do|offer|provide)|we\s+(?:own|run|have|operate|sell|manage|do|offer|provide)|owner|my\s+(?:business|shop|stall|store)\s+(?:is|does|sells)|our\s+(?:business|shop|stall|store)\s+(?:is|does|sells|serves)|business\s+selling|stall\s+selling|saya\s+(?:ada|jual|memiliki|uruskan)|我(?:开|卖|经营))\b/iu', $message);
 
-        // "Show me X" / "cheapest X" are self-sufficient fresh requests — blending in the previous message would leak stale details like an old size into them. Continuations ("for hot water") still need it.
-        // "I own/run a ..." is the same kind of fresh topic — without this, a business-scenario message inherits whatever size/price filter the previous unrelated turn left behind (e.g. a leftover "20oz" note showing up on "I own a flower shop").
-        // A message that directly names a category (e.g. "cups under RM50") is the same kind of
-        // self-sufficient fresh topic — without this, a stale, topically unrelated category from an
-        // earlier turn (e.g. containers) still gets blended into both the search context AND the
-        // IntentExtractor history, sometimes confusing its category extraction enough that it returns
-        // a completely different category than the one actually named in the current message.
-        //
-        // Exception: a BARE category word ("containers") with nothing else, sent right after the
-        // assistant's own clarifying question, is answering that question, not starting a new topic —
-        // found this session that treating it as fresh dropped an earlier material qualifier (e.g.
-        // "bagasse products" -> "which category?" -> "containers") from the actual search, even though
-        // the reply text (written by a separate call that still sees full history) kept mentioning
-        // bagasse, showing corn starch products mislabeled as bagasse options. A longer message like
-        // "cups under RM50" still counts as fresh even after a question, since it's clearly its own
-        // self-contained request, not just a one-word answer.
+        // Fresh, self-sufficient requests (browse, cheapest, ownership language, a named category) skip blending in stale context from the previous turn.
+        // Exception: a bare one/two-word category reply to the assistant's own clarifying question IS continuing that topic, not starting fresh.
         $categoryHint = $this->products->detectCategoryHint($message);
         $lastAssistantWasQuestion = str_ends_with(trim($lastTurn['content'] ?? ''), '?');
         $isBareCategoryAnswer = $categoryHint !== null
@@ -276,18 +234,13 @@ class OpenRouterService
         $searchContext = $message;
         if (!empty($history) && !$isFreshBrowseRequest) {
             $lastUserMessage = collect($history)->where('role', 'user')->last();
-            // The assistant's own last clarifying question often names the category explicitly, so it's included here in case the reply itself doesn't answer it directly. Capped short to avoid diluting the search with a long reply.
+            // The assistant's last question often names the category — included, capped short.
             $lastAssistantMessage = collect($history)->where('role', 'assistant')->last();
             $assistantHint = $lastAssistantMessage ? mb_substr($lastAssistantMessage['content'] ?? '', 0, 150) : '';
 
             $searchContext = trim($assistantHint . ' ' . ($lastUserMessage['content'] ?? '') . ' ' . $message);
 
-            // A material qualifier mentioned further back than the single immediately-preceding turn
-            // can otherwise get silently dropped here — found this session that "recommend bagasse
-            // products" -> "cheapest" -> [assistant asks which category] -> "containers" lost "bagasse"
-            // entirely, since only the immediately-preceding user turn ("cheapest") is blended in above,
-            // not the original request several turns back. Scans a bounded recent window for a material
-            // keyword the blended context doesn't already carry, and prepends it so it isn't lost.
+            // A material named several turns back (not just the immediately-preceding one) can get lost — scan recent history and prepend it if missing.
             if ($this->products->detectMaterialHint($searchContext) === null) {
                 $recentUserMessages = collect($history)->slice(-10)->where('role', 'user')->pluck('content')->reverse();
                 foreach ($recentUserMessages as $pastMessage) {
@@ -344,17 +297,12 @@ class OpenRouterService
         // "What do you have/sell?" is a request to browse the whole catalog, not a missing detail — same reasoning as the other direct-request bypasses above.
         $isBrowseEverythingRequest = IntentClassifier::isBrowseEverythingQuery($message);
 
-        // Same fresh-browse-request rule as the filters below — otherwise IntentExtractor can carry over needs_clarification/is_business_scenario from an unrelated earlier turn (e.g. "show me containers" inheriting a compartment question from a much older kimchi/rice conversation).
+        // Same fresh-request rule — otherwise stale needs_clarification/is_business_scenario can carry over from an unrelated earlier turn.
         $intentData = $this->intentExtractor->extract($message, $isFreshBrowseRequest ? [] : $history, $lang);
 
-        // Intent extraction already fell back to paid — free tier is still likely down, so skip it for the reply too instead of paying the same timeout twice.
+        // Already fell back to paid for intent extraction — skip free tier for the reply too, avoid paying the same timeout twice.
         $skipFreeTierForReply = !empty($intentData['_used_paid_fallback']);
-        // Deliberately excludes is_business_scenario too — IntentExtractor can set both flags at once
-        // for a message like "i run a fried chicken stall" (needs_clarification with a question that
-        // duplicates business_follow_up almost word for word), and since this check runs first, it was
-        // silently swallowing the warm "Great! For this kind of business, we'd typically recommend..."
-        // intro the business-scenario branch below adds, leaving just the bare follow-up question with
-        // no business framing at all.
+        // Excludes is_business_scenario too, so this doesn't swallow the warm business-scenario intro below with a bare duplicate question.
         if (!$isDirectCategoryRequest && !$hasPriceOnlyIntent && !$isMultiCategoryDirectRequest && !$isSizeTierAnswer && !$isBrowseEverythingRequest && $compartmentAskedFor === null && !$hasAskedTooManyClarifications && empty($intentData['is_business_scenario']) && !empty($intentData['needs_clarification']) && !empty($intentData['clarification_question'])) {
             return [
                 'reply' => $intentData['clarification_question'],
@@ -363,7 +311,7 @@ class OpenRouterService
         }
 
         // Business types outside ScenarioResponder's fixed list — reuses the IntentExtractor call above, no extra quota cost.
-        // Deliberately NOT gated by !$hasPriceOnlyIntent — a budget combined with a business description ("budget rm500 for my shop") should still get its proper business follow-up, not be skipped just because a price appeared.
+        // Not gated by price-only intent — a budget plus a business description still needs the business follow-up.
         if (!empty($intentData['is_business_scenario']) && !$isDirectCategoryRequest && !$isMultiCategoryDirectRequest && !$isSizeTierAnswer && $compartmentAskedFor === null && !$hasAskedTooManyClarifications) {
             // The model sometimes leaves business_categories empty — fall back to the documented non-food default (Carry Bags) instead of dropping the scenario branch.
             $businessCategories = !empty($intentData['business_categories'])
@@ -378,13 +326,7 @@ class OpenRouterService
                     $turn['content'] ?? ''
                 ));
 
-            // Ask the business follow-up ONLY on the turn that introduces the scenario. IntentExtractor
-            // keeps returning is_business_scenario: true (and a freshly worded business_follow_up) on
-            // every later turn too, since the conversation still reads as a business description — without
-            // this gate that regenerates a "new" clarifying question forever, sometimes re-asking something
-            // the customer already answered (e.g. asking cold-drink type again after they already said
-            // "cold drinks"). Once introduced, treat the customer's next reply as the answer and fall
-            // through to a real product search instead of asking again.
+            // Ask the follow-up only once, on the intro turn — IntentExtractor keeps returning is_business_scenario on every later turn too, which would otherwise re-ask forever.
             if (!$alreadyIntroducedScenario) {
                 $categories = implode(', ', $businessCategories);
                 $followUp = $intentData['business_follow_up'] ?? '';
@@ -416,9 +358,7 @@ class OpenRouterService
                 ];
             }
 
-            // Scenario already introduced — IntentExtractor was told to leave categories/search_term null
-            // while is_business_scenario is true, so backfill the categories established on the intro turn
-            // (size_oz/size_ml/search_term etc. from THIS message still come through normally below).
+            // Already introduced — IntentExtractor leaves categories null while is_business_scenario is true, so backfill from the intro turn.
             if (empty($intentData['categories'])) {
                 $intentData['categories'] = $businessCategories;
             }
@@ -433,12 +373,7 @@ class OpenRouterService
         if (!empty($intentData['categories']) && is_array($intentData['categories'])) {
             $extractedFilters['categories'] = $intentData['categories'];
         } elseif (empty($extractedFilters['categories'])) {
-            // IntentExtractor (an LLM call) doesn't always reliably extract a category from every
-            // phrasing — found this session that "你好，你们卖什么杯子？" sometimes came back with no
-            // category at all, so the search ran catalog-wide and matched nothing, while the reply
-            // synthesis step still generically claimed product cards were shown. Falls back to the
-            // same deterministic keyword map used elsewhere (categoryKeywordMap()) so a category
-            // named directly in the message is never lost to one inconsistent LLM call.
+            // IntentExtractor doesn't always extract a category reliably — falls back to the same deterministic keyword map used elsewhere.
             $categoryHint = $this->products->detectCategoryHint($message);
             if ($categoryHint !== null) {
                 $extractedFilters['categories'] = [$categoryHint];
@@ -450,7 +385,7 @@ class OpenRouterService
         if (isset($intentData['compartment_max']) && $intentData['compartment_max'] !== null) {
             $extractedFilters['compartment_max'] = $intentData['compartment_max'];
         }
-        // Trust the direct regex extraction over intentData — IntentExtractor doesn't reliably fill compartment_max for this exact phrasing. Locks the category too, since compartments only exist on Containers.
+        // Trusts the direct regex over intentData here — also locks the category, since compartments only exist on Containers.
         if ($compartmentAskedFor !== null) {
             $extractedFilters['compartment_max'] = $compartmentAskedFor;
             if (empty($extractedFilters['categories'])) {
@@ -460,8 +395,7 @@ class OpenRouterService
         // Guards against IntentExtractor misreading a bare number as a size (e.g. "rm500" mistaken for "500ml") — only trust its size fields when the message actually contains a literal unit.
         $messageStatesUnit = (bool) preg_match('/\d+\s*(?:ml|oz|mm)\b/i', $message);
 
-        // Both set means IntentExtractor itself converted units (e.g. "500ml" -> also filled size_oz: 16) — used below to state the conversion as fact instead of leaving it to the LLM's inconsistent narrative.
-        // Only counts when the customer's OWN message said ml — IntentExtractor redundantly back-fills the other unit too, which would otherwise wrongly claim a conversion that never happened.
+        // Both set means IntentExtractor converted units itself — states that conversion as fact below, rather than leaving it to the LLM. Only counts when the customer said ml.
         $messageStatedMl = (bool) preg_match('/\d+\s*ml\b/i', $message);
         $messageStatedOz = (bool) preg_match('/\d+\s*oz\b/i', $message);
 
@@ -481,7 +415,7 @@ class OpenRouterService
         ) {
             unset($extractedFilters['size_oz'], $extractedFilters['size_ml'], $extractedFilters['size_mm']);
 
-            // IntentExtractor sometimes fills BOTH size_oz and size_ml as it converts one to the other (e.g. "16oz" -> also sets size_ml: 500 as its rounded equivalent) — filterBySize()'s own oz->ml math (1oz = 30ml) uses 480 for 16oz, so trusting the model's separately-rounded 500ml would falsely mark an exact 16oz match as "downsized". Prefer size_oz when both are present so the unit the customer actually said wins, and it stays consistent with filterBySize()'s own conversion.
+            // Prefer size_oz when both are set — IntentExtractor's rounded ml equivalent disagrees with filterBySize()'s own oz->ml math, so trusting it would falsely mark an exact match as "downsized".
             if (isset($intentData['size_oz']) && $intentData['size_oz'] !== null) {
                 $extractedFilters['size_oz'] = $intentData['size_oz'];
             } elseif (isset($intentData['size_ml']) && $intentData['size_ml'] !== null) {
@@ -492,13 +426,10 @@ class OpenRouterService
             }
         }
 
-        // Split across categories when 2+ were named, since ProductRecommender only searches ONE category per call — using just categories[0] would silently drop every other named category. Capped to 2 per category to avoid flooding the reply with cards.
-        // Deduplicated — the LLM's extracted categories array has been observed to repeat the same category
-        // twice, which without this would run that category's search twice and append the same product
-        // pair to the reply twice (e.g. Carry Bags showing up as two identical cards back to back).
+        // Split across categories when 2+ were named — ProductRecommender only searches one per call. Deduplicated, since the LLM sometimes repeats a category.
         $requestedCategories = array_values(array_unique((array) ($extractedFilters['categories'] ?? [])));
 
-        // Whether the current size filter was actually established for Cups — checked against history directly rather than trusting this turn's category list, since the LLM doesn't reliably re-list every category every turn. Scans EVERY assistant turn, since the cup-size question is often 2+ turns back.
+        // Checked against history, not this turn's category list — the cup-size question is often 2+ turns back.
         $sizeWasForCups = false;
         foreach ($history as $turn) {
             if (($turn['role'] ?? null) !== 'assistant') {
@@ -515,13 +446,13 @@ class OpenRouterService
             $products = [];
             foreach ($requestedCategories as $category) {
                 $perCategoryFilters = array_merge($extractedFilters, ['categories' => [$category]]);
-                // 1. Drop search_term — it was extracted for one focal item and would bias every category toward it.
+                // Drop search_term — extracted for one focal item, would bias every category toward it.
                 unset($perCategoryFilters['search_term']);
                 $categorySearchContext = $searchContext;
                 if ($category !== 'Cups') {
-                    // 2. Drop the size filter for non-Cups categories — an oz/ml size is almost always about a cup, not this category.
+                    // An oz/ml size is almost always about a cup, not other categories.
                     unset($perCategoryFilters['size_oz'], $perCategoryFilters['size_ml'], $perCategoryFilters['size_mm']);
-                    // 3. Also strip cup wording from the raw search text, since a lingering "10oz cup" mention still biases the semantic search even with the filter removed.
+                    // A lingering "10oz cup" mention still biases search even with the filter removed.
                     $categorySearchContext = $this->products->stripCupLanguage($categorySearchContext);
                 }
                 $products = array_merge(
@@ -534,17 +465,11 @@ class OpenRouterService
             $singleCategorySearchContext = $searchContext;
 
             if (($requestedCategories[0] ?? null) !== 'Cups') {
-                // Same fix as the multi-category loop above, for when only one category was named this turn but its size filter was actually established for Cups earlier.
+                // Same as the multi-category loop, when this turn's size was actually set for Cups earlier.
                 if ($sizeWasForCups) {
                     unset($singleCategoryFilters['size_oz'], $singleCategoryFilters['size_ml'], $singleCategoryFilters['size_mm']);
                 }
-                // Strip stray "cups" wording unconditionally (not just when $sizeWasForCups) — found this
-                // session that $searchContext can carry the word "cups" from the ASSISTANT's own multi-option
-                // clarifying question (e.g. "cups, containers, bags, trays, or utensils?"), not just from an
-                // actual cup mention. That word alone falsely triggered excludeByIntent()'s $cupIntent, which
-                // then wrongly stripped out the one real bagasse container from the results because its name
-                // contains "Lid" (the lid included with the container, not a lid being sold separately) —
-                // producing an honest-but-wrong "couldn't find an exact match" instead of showing it.
+                // Always strip — "cups" can leak in from the assistant's own multi-option question, not just a real cup mention, and falsely excludes results.
                 $singleCategorySearchContext = $this->products->stripCupLanguage($singleCategorySearchContext);
             }
 
@@ -567,12 +492,12 @@ class OpenRouterService
             ? $this->products->buildSizeConvertedNote($convertedFromMl, $actualMatchedOz, $lang)
             : null;
 
-        // Mirror image of sizeExceedsNote — catches when the closest match is actually BIGGER than requested (e.g. "5oz" -> our smallest is 8oz), which neither sizeExceedsNote nor sizeConvertedNote ever catches.
+        // Mirror of sizeExceedsNote — catches when the closest match is actually BIGGER than requested.
         $sizeUndersizedNote = (!$sizeExceedsNote && !$sizeConvertedNote)
             ? $this->products->buildSizeUndersizedNote($products, $lang)
             : null;
 
-        // Mirrors the size-exceeds note above, for compartment count — never depends on the LLM stating a limit it wasn't reliably given.
+        // Same idea, for compartment count.
         $compartmentExceedsNote = null;
         if (
             $compartmentAskedFor !== null
@@ -588,8 +513,7 @@ class OpenRouterService
             };
         }
 
-        // ── SAUCE CUP UPSELL ── secondary, best-effort lookup, never blocks the main recommendation.
-        // Fires on an IntentExtractor flag OR a wet food mention in the last 10 messages, but only when $products is non-empty — never attached to a topic-less catalog browse.
+        // Sauce cup upsell — best-effort, never blocks the main recommendation. Fires only when products are already being shown.
         $wetFoodKeywords = ['kimchi', 'achar', 'acar', 'pickle', 'pickles', 'gravy', 'dipping sauce', 'kuah', 'sos', '泡菜', '酸菜', '酱汁', '蘸酱'];
         $recentTurnsText = mb_strtolower($message . ' ' . collect($history)->slice(-10)->pluck('content')->implode(' '));
         $recentWetFoodMention = (bool) array_filter($wetFoodKeywords, fn ($kw) => str_contains($recentTurnsText, $kw));
@@ -605,7 +529,7 @@ class OpenRouterService
                 // Cap to 2 — a light nudge, not a second result set competing with the main recommendation.
                 $sauceCupProducts = array_slice($sauceCupProducts, 0, 2);
 
-                // Falls back to a generic reason when the recent-mention check (not IntentExtractor) is what fired, since that path has no custom reason to offer.
+                // Generic fallback when the wet-food check fired instead of IntentExtractor — that path has no custom reason.
                 $sauceCupReason = $intentData['sauce_cup_reason'] ?? match ($lang) {
                     'ms' => 'sesuai untuk kandungan berkuah atau berair supaya tidak bercampur',
                     'zh' => '适合装有汤汁或湿润的配菜，避免与其他食物混合',
@@ -629,10 +553,9 @@ class OpenRouterService
             }
         }
 
-        // When a deterministic size/price note above already fires, skip the LLM narrative entirely — it was found to restate the same unavailability anyway, producing a duplicated message.
+        // Skip the LLM narrative entirely when a deterministic note already fires — it just restates the same thing.
         if ($sizeExceedsNote || $sizeConvertedNote || $sizeUndersizedNote || $compartmentExceedsNote || $priceExceedsNote) {
-            // All three notes already introduce the product being shown — this just needs to ask the
-            // next question, not re-describe the product a second time.
+            // The note already introduces the product — just ask the next question.
             $reply = match ($lang) {
                 'ms' => 'Berapa banyak karton yang anda perlukan?',
                 'zh' => '您需要多少箱？',
@@ -646,7 +569,7 @@ class OpenRouterService
             $reply = $this->buildReply($messages, $products, $lang, $message, $skipFreeTierForReply);
         }
 
-        // Deterministic sauce-cup callout — the prompt asks the LLM to weave $sauceCupReason into its own reply, but that's not guaranteed (verified tonight: the LLM sometimes attaches the right products without explaining why). Appending it in code guarantees the customer always sees the reason.
+        // Appended in code — the LLM is asked to weave the reason in itself, but doesn't always.
         if ($sauceCupReason) {
             $reply .= match ($lang) {
                 'ms' => "\n\n(Petua: {$sauceCupReason}.)",
@@ -663,7 +586,7 @@ class OpenRouterService
         ];
     }
 
-    // Attaches real products to a static material-definition answer (e.g. "what is bagasse") so a follow-up like "still available?" has something to resolve against. Name-based lookup, scoped to topics with one exact, reliable material keyword.
+    // Attaches real products to a material-definition answer so a follow-up has something to resolve against.
     protected function attachMaterialProducts(string $topic): array
     {
         $term = match ($topic) {
@@ -679,7 +602,7 @@ class OpenRouterService
         return $this->supabase->getProducts(3, ['q' => $term]);
     }
 
-    // Strips a self-contradicting "I don't have verified information... However, [answer anyway]" opening — a prompt instruction against this had zero effect, so it's handled deterministically instead. Only strips when real content follows, to avoid leaving an empty reply.
+    // Strips a self-contradicting "I don't have info... However, [answers anyway]" opening — a prompt rule against this had no effect.
     protected function stripContradictoryDisclaimer(string $reply): string
     {
         $stripped = preg_replace(

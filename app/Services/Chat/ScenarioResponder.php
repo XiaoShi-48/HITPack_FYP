@@ -12,7 +12,8 @@ class ScenarioResponder
             'label' => ['en' => 'café', 'ms' => 'kafe', 'zh' => '咖啡馆'],
         ],
         'drinks_stall' => [
-            'match' => '/\b(bubble\s*tea|milk\s*tea|juice\s*stall|drink\s*stall|gerai\s*minuman)\b/iu',
+            // Widened to also match the plural "drink stalls".
+            'match' => '/\b(bubble\s*tea|milk\s*tea|juice\s*stalls?|drink\s*stalls?|gerai\s*minuman)\b/iu',
             'categories' => ['Cups'],
             'label' => ['en' => 'drinks stall', 'ms' => 'gerai minuman', 'zh' => '饮品摊'],
         ],

@@ -24,7 +24,7 @@ class CartService
     {
         $cartons = max(1, $cartons);
 
-        // Look up locally via Eloquent (matching addById()) rather than SupabaseService, which returns a plain array that doesn't satisfy addToCart()'s Product type hint.
+        // Eloquent, not SupabaseService — that returns a plain array, not the Product type addToCart() needs.
         $product = Product::where('code', $code)->first();
 
         if (!$product) {
