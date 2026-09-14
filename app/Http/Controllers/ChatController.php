@@ -405,6 +405,7 @@ class ChatController extends Controller
             ->all();
 
         try {
+            // Route the remaining request.
             $result = $ai->chat($message, $history, $contextProducts);
         } catch (Throwable $e) {
             Log::error('ChatController: OpenRouterService threw', [
@@ -621,6 +622,7 @@ class ChatController extends Controller
     }
 
     // Lets the frontend render "Add to Cart" without a second lookup.
+    // Prepare cart buttons only.
     protected function attachCartActions(array $products): array
     {
         return collect($products)->map(function ($p) {
@@ -634,6 +636,7 @@ class ChatController extends Controller
     }
 
     // Saves this turn's user message and the AI's reply into the conversation history.
+    // Save this conversation turn.
     protected function persistChatTurn(ChatConversation $conversation, string $userMessage, array $result): void
     {
         try {

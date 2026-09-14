@@ -47,9 +47,11 @@ class LLMClient
                 $models
             ));
 
+            // Check models in configured order.
             foreach ($models as $model) {
                 $result = $this->processResponse($model, $responses[$model] ?? null);
 
+                // Return the first usable reply.
                 if ($result !== null) {
                     return $result;
                 }
@@ -67,6 +69,7 @@ class LLMClient
         // Paid safety net — only if there's enough account credit left.
         $paidModel = config('openrouter.models.paid_fallback');
 
+        // Check the paid model and credit.
         if ($paidModel && $this->rateLimiter->paidFallbackAvailable($apiKey, config('openrouter.paid_fallback_min_credit', 4.0))) {
             try {
                 $res = Http::timeout(10)->withHeaders([
@@ -95,6 +98,7 @@ class LLMClient
     // Cleans and validates one model's response, discarding it if it still looks like leaked reasoning.
     protected function processResponse(string $model, mixed $res): ?string
     {
+        // Reject connection failures.
         if (!$res instanceof Response) {
             Log::warning("LLMClient: {$model} connection failed, skipping to next model", [
                 'error' => $res instanceof Throwable ? $res->getMessage() : 'unknown error',
@@ -113,6 +117,7 @@ class LLMClient
 
             $content = trim($content);
 
+            // Reject empty filtered replies.
             if (empty($content)) {
                 return null;
             }

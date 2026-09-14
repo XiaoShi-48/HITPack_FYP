@@ -73,10 +73,12 @@ class OpenRouterRateLimiter
             }
         });
 
+        // Unknown balance: block paid calls.
         if ($remaining === null) {
             return false;
         }
 
+        // Check the minimum credit.
         return (float) $remaining >= $minRemaining;
     }
 }

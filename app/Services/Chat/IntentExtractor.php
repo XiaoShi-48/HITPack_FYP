@@ -191,6 +191,7 @@ SYS;
                 $this->models
             ));
 
+            // Check models in configured order.
             foreach ($this->models as $model) {
                 $response = $responses[$model] ?? null;
 
@@ -202,6 +203,7 @@ SYS;
                 if ($response->successful()) {
                     $parsed = $this->parseResponse($response);
                     if ($parsed !== null) {
+                        // Allow free models for the reply.
                         $parsed['_used_paid_fallback'] = false;
                         return $parsed;
                     }
@@ -239,6 +241,7 @@ SYS;
                 ]);
 
                 if ($response->successful() && ($parsed = $this->parseResponse($response)) !== null) {
+                    // Skip free models for the reply.
                     $parsed['_used_paid_fallback'] = true;
                     return $parsed;
                 }
@@ -271,13 +274,18 @@ SYS;
     // Decodes and defaults a response's JSON body — shared so the field list lives in one place.
     protected function parseResponse(Response $response): ?array
     {
+        // Read the model's JSON output.
         $content = $response->json('choices.0.message.content');
+        // Decode JSON into a PHP array.
         $decoded = json_decode($content, true);
 
+        // Stop if the decoded output is not an array.
         if (!is_array($decoded)) {
             return null;
         }
 
+        // Supply defaults
+        // extracted values override matching fields.
         return array_merge([
             'categories' => null,
             'search_term' => null,

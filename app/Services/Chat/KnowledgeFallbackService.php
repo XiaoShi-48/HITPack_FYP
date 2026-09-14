@@ -20,10 +20,13 @@ class KnowledgeFallbackService
     // Returns a cached or freshly-searched answer for the query, or null if neither source has one.
     public function resolve(string $query, string $lang): ?array
     {
+        // Check cached knowledge first.
         $cached = $this->supabase->searchKnowledgeCache($query);
 
         if ($cached !== null) {
+            // Check similarity for direct reuse.
             $exact = $cached['similarity'] >= self::EXACT_REUSE_THRESHOLD
+                // Require the same language too.
                 && $cached['language'] === $lang;
 
             // Diagnostic logging kept from RT-02 testing, to see the actual similarity/language values behind a cache-hit decision.
@@ -38,6 +41,7 @@ class KnowledgeFallbackService
             return ['content' => $cached['answer'], 'source' => $cached['source'], 'exact' => $exact];
         }
 
+        // Cache miss: search the web.
         $result = $this->tavily->search($query);
 
         if ($result === null) {

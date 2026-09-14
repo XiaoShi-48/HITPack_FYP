@@ -69,6 +69,7 @@ class CartService
     {
         $pcsPerCarton = max(1, (int) ($product->pcs_per_ctn ?? $product->pcs_per_carton ?? 1));
 
+        // Find the customer's cart item.
         $existing = CartItem::where('user_id', $userId)
             ->where('product_id', $product->id)
             ->first();
@@ -83,6 +84,7 @@ class CartService
             $totalStockCartons - $currentCartons
         );
 
+        // Check the combined carton quantity.
         if (($currentCartons + $cartons) > $totalStockCartons) {
 
             return [
@@ -94,9 +96,11 @@ class CartService
             ];
         }
 
+        // Update the existing cart item.
         if ($existing) {
             $existing->increment('quantity', $cartons);
         } else {
+            // Create a new cart item.
             CartItem::create([
                 'user_id'    => $userId,
                 'product_id' => $product->id,

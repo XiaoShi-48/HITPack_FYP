@@ -46,6 +46,7 @@ class ProductRecommender
 
         if ($categoryHint) {
             $locked = array_filter($products, fn($p) => strtolower($p['category']) === strtolower($categoryHint));
+            // Use category matches when available.
             if (!empty($locked)) {
                 $products = $locked; // keep only the matching category
             }
@@ -57,6 +58,7 @@ class ProductRecommender
             if (!empty($priceFiltered)) {
                 $products = $priceFiltered; // budget met, use the filtered set
             } else {
+                // Flag over-budget alternatives.
                 foreach ($products as &$p) {
                     $p['_priceExceedsRequested'] = (float) $filters['price_max']; // flag for an honest reply
                 }

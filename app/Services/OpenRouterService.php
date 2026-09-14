@@ -49,6 +49,7 @@ class OpenRouterService
         $lang = $this->lang->detect($message, $fallbackLang);
         $msg  = mb_strtolower(trim($message));
 
+        // Reject recognised off-topic requests.
         if ($refusal = $this->guard->block($msg, $lang)) {
             return ['reply' => $refusal, 'products' => []];
         }
@@ -301,6 +302,7 @@ class OpenRouterService
         $intentData = $this->intentExtractor->extract($message, $isFreshBrowseRequest ? [] : $history, $lang);
 
         // Already fell back to paid for intent extraction — skip free tier for the reply too, avoid paying the same timeout twice.
+        // Also set when extraction uses defaults.
         $skipFreeTierForReply = !empty($intentData['_used_paid_fallback']);
         // Excludes is_business_scenario too, so this doesn't swallow the warm business-scenario intro below with a bare duplicate question.
         if (!$isDirectCategoryRequest && !$hasPriceOnlyIntent && !$isMultiCategoryDirectRequest && !$isSizeTierAnswer && !$isBrowseEverythingRequest && $compartmentAskedFor === null && !$hasAskedTooManyClarifications && empty($intentData['is_business_scenario']) && !empty($intentData['needs_clarification']) && !empty($intentData['clarification_question'])) {
@@ -624,6 +626,7 @@ class OpenRouterService
 
     protected function buildReply(array $messages, array $products, string $lang, string $userMessage, bool $skipFreeTier = false): string
     {
+        // Generate the reply text.
         $reply = $this->llm->reply($messages, $this->apiKey, $skipFreeTier);
 
         if (!empty($reply)) {
