@@ -198,6 +198,7 @@ class CartController extends Controller
 
             $order = Order::create([
                 'user_id'  => Auth::id(),
+                'status'   => 'pending',
                 'subtotal' => $subtotal,
                 'tax'      => $tax,
                 'total'    => $total,
