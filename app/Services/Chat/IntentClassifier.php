@@ -44,6 +44,8 @@ class IntentClassifier
 
         // Also allows an affirmation word + explicit quantity/code (e.g. "yes add 3 cartons").
         $isAffirmation = in_array($trimmed, $affirmationWhitelist, true)
+            // Confirmation chips must retain the pending product and carton quantity.
+            || ChatChips::matches('yes_add_to_cart', $message)
             || (bool) preg_match(
                 '/^(?:yes|yup|ok(?:ay)?|boleh|ya|sure|好的?|可以)\b[\s,]*(?:add(?:ing)?\s+)?(?:\d+\s*(?:cartons?|ctns?|ctn|karton|箱)|[a-z]{2,}-[a-z0-9]+-\d+)\s*$/iu',
                 $trimmed
