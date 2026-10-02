@@ -4,7 +4,7 @@
     "type": "project",
     "description": "The skeleton application for the Laravel framework.",
     "keywords": ["laravel", "framework"],
-    "license": "MIT",
+    "license": "LICENSE",
     "require": {
         "php": "^8.3",
         "arielmejiadev/larapex-charts": "^2.1",
