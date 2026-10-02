@@ -276,7 +276,9 @@ class CartonQueryResponder
         }
 
         // Bare quantity resolved against the previous product context.
-        $msgNoCurrency = preg_replace('/\bRM\s*\d+(?:[.,]\d+)?\b/i', '', $msg);
+        // Product-code digits are not a requested quantity.
+        $msgWithoutCodes = preg_replace('/\b[A-Z]{2,}-[A-Z0-9]+-\d+\b/i', '', $msg);
+        $msgNoCurrency = preg_replace('/\bRM\s*\d+(?:[.,]\d+)?\b/i', '', $msgWithoutCodes);
         if (
             preg_match('/(\d+)\s*(pcs|pieces|units|pax)?/i', $msgNoCurrency, $qm)
             && count($contextProducts) === 1

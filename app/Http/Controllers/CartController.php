@@ -222,6 +222,7 @@ class CartController extends Controller
             // Record each line item as a sale, one row per product, so admin dashboard analytics
             // (DashboardController) reflect real checkouts instead of only the seeded demo rows.
             $salesRecords = $cartItems->map(fn($item) => [
+                'order_id'    => $order->id,
                 'user_id'     => Auth::id(),
                 'product_id'  => $item->product_id,
                 'quantity'    => $item->quantity,

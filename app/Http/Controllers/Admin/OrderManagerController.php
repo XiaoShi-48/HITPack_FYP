@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Admin;
 use App\Http\Controllers\Controller;
 use App\Models\Order;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 
 class OrderManagerController extends Controller
 {
@@ -54,10 +55,36 @@ class OrderManagerController extends Controller
         ]);
 
         $newStatus = $validated['status'];
-        $allowedNext = $this->allowedTransitions[$order->status] ?? [];
+        $message = DB::transaction(function () use ($order, $newStatus) {
+            // Re-read under lock so duplicate cancellations cannot restore stock twice.
+            $locked = Order::whereKey($order->id)->lockForUpdate()->firstOrFail();
+            if ($newStatus === $locked->status) {
+                return null;
+            }
+            if (!in_array($newStatus, $this->allowedTransitions[$locked->status] ?? [], true)) {
+                return "Cannot change order #HITPACK-{$locked->id} from " . ucfirst($locked->status) . " to " . ucfirst($newStatus) . ".";
+            }
 
-        if ($newStatus !== $order->status && !in_array($newStatus, $allowedNext, true)) {
-            $message = "Cannot change order #HITPACK-{$order->id} from " . ucfirst($order->status) . " to " . ucfirst($newStatus) . ".";
+            if ($newStatus === 'cancelled') {
+                $items = $locked->items()->orderBy('product_id')->get();
+                $sales = DB::table('sales')->where('order_id', $locked->id)->lockForUpdate()->get();
+                // Legacy orders lack reliable sales links; never guess which sales to reverse.
+                $expected = $items->groupBy('product_id')->map(fn ($rows) => (int) $rows->sum('quantity'))->sortKeys()->all();
+                $recorded = $sales->groupBy('product_id')->map(fn ($rows) => (int) $rows->sum('quantity'))->sortKeys()->all();
+                if (empty($expected) || $expected !== $recorded) {
+                    return 'This order needs manual reconciliation before cancellation: its sales records are not fully linked. No stock or sales were changed.';
+                }
+                foreach ($expected as $productId => $quantity) {
+                    DB::table('products')->where('id', $productId)->increment('stock_quantity', $quantity);
+                }
+                DB::table('sales')->where('order_id', $locked->id)->delete();
+            }
+
+            $locked->update(['status' => $newStatus]);
+            return null;
+        });
+
+        if ($message !== null) {
 
             if ($request->expectsJson()) {
                 return response()->json(['message' => $message], 409);
@@ -65,8 +92,6 @@ class OrderManagerController extends Controller
 
             return back()->with('error', $message);
         }
-
-        $order->update($validated);
 
         return back()->with('success', "Order #HITPACK-{$order->id} updated to {$newStatus}.");
     }
