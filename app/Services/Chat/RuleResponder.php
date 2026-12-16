@@ -4,10 +4,20 @@ namespace App\Services\Chat;
 
 class RuleResponder
 {
+    // True only when the message contains nothing except greeting/thanks words.
+    private function isOnlyPleasantry(string $msg): bool
+    {
+        $filler = '/\b(hi|hello|hai|salam|assalamualaikum|thanks|thank|you|very|much|so|there|all|everyone|terima|kasih|banyak|tq|ok|okay|good|morning|afternoon|evening|pagi|petang)\b|谢谢|你好/iu';
+        $rest = preg_replace($filler, ' ', $msg);
+        $rest = preg_replace('/[^\p{L}\p{N}]+/u', '', $rest);
+
+        return $rest === '';
+    }
+
     // Checks fixed FAQ rules and returns a localized reply, or null if none match.
     public function respond(string $msg, string $lang): ?string
     {
-        if (preg_match('/\b(hi|hello|hai|salam|assalamualaikum)\b/i', $msg)) {
+        if ($this->isOnlyPleasantry($msg) && preg_match('/\b(hi|hello|hai|salam|assalamualaikum)\b/i', $msg)) {
             return match ($lang) {
                 'ms' => 'Waalaikumsalam. Saya boleh bantu pembungkusan biodegradasi.',
                 'zh' => '你好。我可以协助环保包装。',
@@ -15,7 +25,7 @@ class RuleResponder
             };
         }
 
-        if (preg_match('/(thank|terima kasih|tq|谢谢)/i', $msg)) {
+       if ($this->isOnlyPleasantry($msg) && preg_match('/(thank|terima kasih|tq|谢谢)/i', $msg)) {
             return match ($lang) {
                 'ms' => 'Sama-sama. Beritahu saya jika perlukan bantuan.',
                 'zh' => '不客气。如需协助请告诉我。',
